@@ -9,7 +9,7 @@ Each is a file an agent might write from a learner's prompt (Toolkit 0.3.0).
 | relax_run | `relax_run.py` | `relaxed_batch`, `relaxed_max_force`, `force_threshold`, `batch_seconds`, `single_seconds` |
 | md_build | `md_build.py` | `md_batch`, `start_temperature` |
 | md_run | `md_run.py` | `time_fs`, `crystal_energy` |
-| temperature_ladder ("Try it") | `temperature_ladder.py` | `time_fs`, `replica_temperature`, `replica_energy` |
+| temperature_ladder ("Try it") | `temperature_ladder.py` | `ladder_time_fs`, `replica_temperature`, `replica_energy` |
 | speed_settings ("Try it") | `speed_settings.py` | `speed_table`, `setting_roles` |
 
 To try them, copy the files into `notebooks/agent03_work/` and run, from
@@ -24,7 +24,8 @@ python -m helpers.agent03 check temperature_ladder
 python -m helpers.agent03 check speed_settings
 ```
 
-A check runs the setup cell, the files of the earlier steps the step needs,
+A check runs the setup cell, the notebook's cell that loads the course
+crystals (`crystals = helpers.load_crystals(n_crystals)`), the files of the earlier steps the step needs,
 then the step's file, and prints one line per problem. A line that starts
 with "unexpected:" is a note; the step still passes.
 
@@ -37,15 +38,18 @@ files (used for short runs on a CPU):
 
 Notes on the samples:
 
-- `relax_run.py`, `md_build.py` and `md_run.py` ran on a GPU on 25 Nov 2026
-  and are unchanged since. `relax_build.py` loads the model with
+- `relax_build.py` packs `crystals`, which the notebook loads in the cell
+  before the step, and defines `device`; the later files use that `device`.
+  `relax_run.py` times the two single crystals whose atom counts are closest
+  to the batch mean (28 Nov 2026). `md_build.py` and `md_run.py` ran on a GPU on
+  25 Nov 2026 and are unchanged since. `relax_build.py` loads the model with
   cuEquivariance when a CUDA GPU is present (`enable_cueq=device.type == "cuda"`)
   and without it on a CPU. With `enable_cueq=True` it ran on the NVIDIA L40S
   on 27 Nov 2026: at 200 crystals the peak allocated GPU memory was 8.2 GiB
   through the MD and 9.4 GiB in the speed step.
   `relax_run.py` calls `torch.cuda.synchronize()` and needs a GPU.
 - `temperature_ladder.py` uses the saved default crystal,
-  `helpers.load_ladder_crystal()` (copper, 64 atoms, `notebooks/data/agent03/`),
+  `helpers.load_copper_crystal()` (copper, 64 atoms, `notebooks/data/agent03/`),
   one temperature for each copy from 100 K to 5,000 K spaced by a constant
   ratio, a 1 fs timestep and 300 steps. Each copy starts with velocities at
   its own temperature. It returns the energy per atom; the first row is the

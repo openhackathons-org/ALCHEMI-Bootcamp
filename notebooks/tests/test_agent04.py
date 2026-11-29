@@ -45,7 +45,12 @@ def test_saved_default_holds_139_neutral_starts_of_22_atoms(capsys):
     assert {len(f) for f in frames} == {22}
     assert {int(f.info["charge"]) for f in frames} == {0}
     assert set(frames[0].get_chemical_symbols()) == {"H", "C", "N", "O"}
-    assert "139 of 144 starts kept (5 with clashing atoms dropped)" in capsys.readouterr().out
+    assert capsys.readouterr().out.splitlines() == [
+        "load_dipeptide_grid: 139 starting conformers of alanine dipeptide, 22 atoms each, on a 12 by 12 grid of "
+        "the backbone angles phi and psi (5 starts with clashing atoms dropped); built with RDKit and ASE",
+        "note for your agent: keep the loader's order in relaxed_conformers and conformer_energy; the map pairs "
+        "each start with its end by index",
+    ]
 
 
 def test_saved_default_equals_a_fresh_build():
@@ -67,7 +72,68 @@ def test_saved_default_has_no_clash_and_every_angle_on_the_grid():
 def test_other_grid_sizes_are_built(capsys):
     frames = agent04.load_dipeptide_grid(4)
     assert 0 < len(frames) <= 16
-    assert "of 16 starts kept" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert f"load_dipeptide_grid: {len(frames)} starting conformers" in out and "on a 4 by 4 grid" in out
+    assert f"({16 - len(frames)} starts with clashing atoms dropped)" in out
+
+
+def test_scan_loader_prints_the_data_line_and_the_notes(capsys):
+    atoms, labels = agent04.load_nci_scans()
+    assert len(atoms) == 90 and len(labels) == 30
+    assert capsys.readouterr().out.splitlines() == [
+        "load_nci_scans: three molecular pairs at ten separations, each point as the pair AB and the molecules "
+        "A and B; 90 structures of 4 to 25 atoms; NCI Atlas (J. Řezáč and contributors, CC BY 4.0)",
+        'note for your agent: the total charge of each structure (0 or -1) is in atoms.info["charge"]; keep it '
+        "when you build the batch",
+        "note for your agent: keep the loader's order; scan_labels points into it by index",
+        "note for your agent: the reference interaction energies are in scan_labels[i]['ref_ccsd_t_cbs'], kcal/mol",
+    ]
+    charges = {int(a.info["charge"]) for a in atoms}
+    assert charges == {0, -1}
+    assert all(atoms[l["idx_ab"]].info["charge"] in (0, -1) for l in labels)
+
+
+def test_ncia_loader_prints_the_data_line_and_the_notes(capsys):
+    assert len(agent04.load_ncia()) == 615
+    assert capsys.readouterr().out.splitlines() == [
+        "load_ncia: the 205 pairs of the NCIA250 set that this AIMNet2 checkpoint covers, each as AB, A and B; "
+        "615 structures; NCI Atlas (J. Řezáč and contributors, CC BY 4.0)",
+        'note for your agent: the total charge of each structure is in atoms.info["charge"]; keep it when you '
+        "build the batch",
+        "note for your agent: keep the loader's order; the reference energies follow it",
+    ]
+
+
+def test_show_helpers_print_the_quantities_the_analysis_asks_for():
+    from helpers import agent04_plots as ap
+
+    pair = ["a"] * 2 + ["b"] * 2
+    data = {
+        "pair": pair,
+        "reference": np.zeros(4),
+        "lines": {"base": np.array([1.0, 3.0, 4.0, 4.0]), "d3": np.array([0.5, 0.5, 1.0, 3.0])},
+        "mae": {"base": 3.0, "d3": 1.25},
+    }
+    assert ap.curves_summary(data) == (
+        "mean absolute error against the reference, kcal/mol, over the 4 scan points and, in brackets, per pair "
+        "(a, b): base 3.00 (2.00, 4.00); d3 (bare MLIP with D3, added by the helper) 1.25 (0.50, 2.00)"
+    )
+    energy = np.array([-1.0, -1.0 + 0.5 / ap.KCAL_PER_EV, -1.0 - 0.25 / ap.KCAL_PER_EV])
+    assert ap.conformers_summary({"lowest": 2, "energy": energy}) == (
+        "energy of the highest relaxed conformer above the lowest: 0.75 kcal/mol"
+    )
+    ethanol = {"largest_force": {"network": 4.4423, "d3": 4.4533, "coulomb": 0.795, "all": 0.7847},
+               "oh_relaxed": {"network": 1.04460, "all": 0.95770}}
+    assert ap.ethanol_summary(ethanol) == (
+        "ethanol, largest force on an atom, eV/Å: bare MLIP 4.44, with D3 4.45, with electrostatics 0.80, "
+        "with both 0.78; O-H after relaxing, Å: bare MLIP 1.045, with both 0.958"
+    )
+
+
+def test_course_checks_load_the_data_without_printing(capsys):
+    agent04._nci_scans()
+    agent04._dipeptide_grid()
+    assert capsys.readouterr().out == ""
 
 
 # ---------------------------------------------------------------------------
@@ -169,16 +235,68 @@ def test_error_lines_say_unexpected_not_wrong():
     assert not [key for key, line in agent04_check.LINES.items() if "wrong" in line]
 
 
-def test_session_lines_name_the_check_and_the_order_of_files(capsys):
+def test_session_prints_the_guide_without_a_kernel_and_the_three_lesson_lines(capsys, monkeypatch):
+    from IPython import display as ipy_display
+
+    shown = []
+    monkeypatch.setattr(ipy_display, "display", lambda obj: shown.append(obj))
     agent04.show_session()
-    lines = capsys.readouterr().out.splitlines()
-    assert lines[-4:] == [
-        "  check with  python -m helpers.agent04 check <step>",
-        "  each file   runs in a notebook cell (%load), after the earlier files",
-        "  always      run the check from notebooks/ after you write a file, and fix",
-        "              what it reports; <step> is the file name without .py",
+    guide = (_NOTEBOOK_DIR / "AGENT-GUIDE.md").read_text()
+    out = capsys.readouterr().out
+    assert shown == [] and out.startswith(guide) and out.count(guide) == 1
+    assert out.splitlines()[-3:] == [
+        "notebook    notebooks/alchemi-agent-04-made-to-order.ipynb",
+        "helpers     from helpers import agent04 as helpers",
+        "work in     notebooks/agent04_work/",
+    ]
+    assert "check with" not in out and "prompt-check" not in out
+
+
+def test_session_in_a_kernel_shows_the_guide_once_rendered(capsys, monkeypatch):
+    import IPython
+    from IPython import display as ipy_display
+
+    shown = []
+    monkeypatch.setattr(ipy_display, "display", lambda obj: shown.append(obj))
+    monkeypatch.setattr(IPython, "get_ipython", lambda: type("Shell", (), {"kernel": object()})())
+    agent04.show_session()
+    guide = (_NOTEBOOK_DIR / "AGENT-GUIDE.md").read_text()
+    out = capsys.readouterr().out
+    assert len(shown) == 1 and shown[0].data == guide
+    assert guide not in out and out.splitlines() == [
+        "notebook    notebooks/alchemi-agent-04-made-to-order.ipynb",
+        "helpers     from helpers import agent04 as helpers",
+        "work in     notebooks/agent04_work/",
     ]
 
+def test_result_helpers_are_visualize_names_reexported():
+    from helpers.visualize import agent04 as visualize
+
+    for name in visualize.__all__:
+        assert name.startswith("visualize_") and name in agent04.__all__
+        assert getattr(agent04, name) is getattr(visualize, name)
+        assert "Prints one line" in getattr(visualize, name).__doc__
+    for old in ("plot_interaction_curves", "plot_ncia_accuracy", "show_single_molecule_check", "show_conformers"):
+        assert not hasattr(agent04, old)
+
+
+def test_notebook_has_no_show_row_no_done_when_and_one_results_cell_per_step():
+    import json
+
+    nb = json.loads((_NOTEBOOK_DIR / "alchemi-agent-04-made-to-order.ipynb").read_text())
+    text = "".join("".join(c["source"]) for c in nb["cells"])
+    assert "Done when" not in text and "| show" not in text and "Ask your agent to analyse" not in text
+    assert "show_session" not in text and "AGENT-GUIDE" not in text
+    results = [c["id"] for c in nb["cells"]
+               if c["cell_type"] == "code" and "".join(c["source"]) == "# Analyze results - placeholder for agentic output"
+               and not c["outputs"]]
+    assert results == ["l03-8", "l03-11", "l03-20", "l03-25"]
+    ids = [c["id"] for c in nb["cells"]]
+    line = "🔍 Ask your agent to analyze the results."
+    for solution, result in (("l03-7", "l03-8"), ("l03-10", "l03-11"), ("l03-19", "l03-20"), ("l03-24", "l03-25")):
+        ask = ids.index(solution) + 1
+        assert ids[ask] == f"{solution}-ask" and ids[ask + 1] == result
+        assert nb["cells"][ask]["cell_type"] == "markdown" and "".join(nb["cells"][ask]["source"]) == line
 
 def test_every_step_name_is_its_file_name_without_py():
     for name, step in agent04_check.STEPS.items():

@@ -22,6 +22,7 @@ words of every line are in ``agent03.MESSAGES``.
 from __future__ import annotations
 
 import contextlib
+import io
 import os
 import sys
 import time
@@ -31,7 +32,9 @@ from pathlib import Path
 
 import numpy as np
 
-from .agent03 import (
+from .agent03 import prepare_model_batch
+from .agent03_text import _say
+from .visualize.agent03 import (
     LADDER,
     SCAN_BLOWUP_EV_PER_ATOM,
     SCAN_BLOWUP_EV_PER_COPY,
@@ -41,12 +44,10 @@ from .agent03 import (
     SPEED_TIMES,
     _column,
     _flag_value,
-    _say,
     _speed_case_words,
-    ladder_data,
-    prepare_model_batch,
-    scan_blowup_rows,
-    speed_notes,
+    _ladder_data,
+    _scan_blowup_rows,
+    _speed_notes,
 )
 
 # The settings of the setup cell, in one place: the numbers the notebook's setup cell sets.
@@ -64,12 +65,13 @@ def setup_cell() -> str:
         "helpers.configure_tutorial()\n"
         "work_dir = helpers.make_work_dir()\n"
         f"n_crystals = {values['n_crystals']}\n"
-        f"n_temperatures = {values['n_temperatures']}\n"
-        "helpers.show_session()"
+        f"n_temperatures = {values['n_temperatures']}"
     )
 
 
 SETUP_CELL = setup_cell()
+# The visible cell of the notebook that loads the course crystals before the first step.
+LOAD_CELL = "crystals = helpers.load_crystals(n_crystals)"
 
 
 @dataclass
@@ -124,7 +126,7 @@ STEPS = {
             ),
             "force_threshold": Name("number", unit="eV/Å"),
             "batch_seconds": Name("number", unit="s", positive=True),
-            "single_seconds": Name("tensor", shape=(3,), unit="s", finite=True, positive=True),
+            "single_seconds": Name("tensor", shape=(2,), unit="s", finite=True, positive=True),
         },
         watch_models=True,
         watch_runs=True,
@@ -181,7 +183,7 @@ STEPS = {
         "temperature_ladder.py",
         after=["relax_build"],
         names={
-            "time_fs": Name("tensor", shape=("n_saved",), unit="fs", finite=True, increasing=True),
+            "ladder_time_fs": Name("tensor", shape=("n_saved",), unit="fs", finite=True, increasing=True),
             "replica_temperature": Name(
                 "tensor", shape=("n_temperatures",), unit="K", finite=True, positive=True,
                 rule="one temperature for each copy; the values differ",
@@ -253,10 +255,10 @@ def _symbols(ns, step=""):
             syms["n_temperatures"] = int(ns["n_temperatures"])
         except (TypeError, ValueError):
             pass
-    # n_saved is the length of time_fs (md_run, temperature_ladder) or of saved_step
-    # (timestep_scan); n_replicas is the length of replica_dt, so total_energy is judged
-    # against both.
-    own = {"timestep_scan": "saved_step"}.get(step, "time_fs")
+    # n_saved is the length of time_fs (md_run), of ladder_time_fs (temperature_ladder) or of
+    # saved_step (timestep_scan); n_replicas is the length of replica_dt, so total_energy is
+    # judged against both.
+    own = {"timestep_scan": "saved_step", "temperature_ladder": "ladder_time_fs"}.get(step, "time_fs")
     t = _tensor(ns[own]) if own in ns else None
     if t is not None and t.dim() >= 1:
         syms["n_saved"] = int(t.shape[0])
@@ -748,19 +750,19 @@ class _WatchDynamicsHooks:
 def _time_axis(step, ns, ctx):
     """md_run: a time_fs that does not match the saved rows fails (see _time_axis_miss)."""
 
-    miss = _time_axis_miss(ns, ctx, ENERGY_ROWS["md_run"])
+    miss = _time_axis_miss(ns, ctx, ENERGY_ROWS["md_run"], "time_fs")
     return [_say("time_axis", **miss)] if miss else []
 
 
 def _ladder_time_axis_notes(ns, ctx):
     """temperature_ladder: the same test as md_run, printed as an "unexpected" note (the step passes)."""
 
-    miss = _time_axis_miss(ns, ctx, ENERGY_ROWS["temperature_ladder"])
+    miss = _time_axis_miss(ns, ctx, ENERGY_ROWS["temperature_ladder"], "ladder_time_fs")
     return [_say("ladder_time_axis", **miss)] if miss else []
 
 
-def _time_axis_miss(ns, ctx, energy_name):
-    """time_fs must give the simulated time of each saved energy row; None when it does.
+def _time_axis_miss(ns, ctx, energy_name, time_name="time_fs"):
+    """``time_name`` (time_fs or ladder_time_fs) must give the simulated time of each saved energy row; None when it does.
 
     The rows come from a hook the file wrote. The watch knows the simulated time of every
     call of that hook. The hook whose calls match the rows (one call per row, or one row
@@ -772,9 +774,9 @@ def _time_axis_miss(ns, ctx, energy_name):
     import torch
 
     watch = ctx.get("dyn_watch")
-    if watch is None or "time_fs" not in ns or energy_name not in ns:
+    if watch is None or time_name not in ns or energy_name not in ns:
         return None
-    tf, ce = _tensor(ns["time_fs"]), _tensor(ns[energy_name])
+    tf, ce = _tensor(ns[time_name]), _tensor(ns[energy_name])
     if tf is None or ce is None or tf.dim() != 1 or ce.dim() < 1 or ce.shape[0] != tf.shape[0]:
         return None
     tf = tf.double()
@@ -1040,7 +1042,7 @@ def _scan_values(step, ns, ctx):
             problems.append(_say("scan_first_row", step=step, k=int(first.sum()), n=e.shape[1]))
         else:
             limit, words = _scan_blowup_limit(ctx, e.shape[1])
-            rows = scan_blowup_rows((e - e[0]).numpy(), limit)
+            rows = _scan_blowup_rows((e - e[0]).numpy(), limit)
             if not bool((rows == e.shape[0]).any()):
                 problems.append(_say("scan_none_stable", step=step, words=words))
     return problems
@@ -1060,7 +1062,7 @@ def _speed_contract(step, ns, ctx):
     if "speed_table" in ns:
         problems += _speed_table_problems(step, ns["speed_table"])
         if not problems:
-            ctx["notes"].extend(speed_notes(ns["speed_table"]))
+            ctx["notes"].extend(_speed_notes(ns["speed_table"]))
             ctx["notes"].extend(_speed_model_notes(ns["speed_table"], ctx.get("watch")))
     if "setting_roles" in ns:
         problems += _speed_roles_problems(step, ns["setting_roles"])
@@ -1198,10 +1200,10 @@ def _ladder_contract(step, ns, ctx):
             finished = bool(runs) and any(r["finished"] for r in runs)
             hint = _say("copies_finished_hint") if finished else ""
             problems.append(_say("ladder_flat", step=step, still=flat, k=k, hint=hint))
-    if usable and "time_fs" in ns and not problems:  # the notes read a run that passed
+    if usable and "ladder_time_fs" in ns and not problems:  # the notes read a run that passed
         ctx["notes"].extend(_ladder_time_axis_notes(ns, ctx))
         try:
-            ctx["notes"].extend(ladder_data(ns["time_fs"], temps, energy, n_atoms)["notes"])
+            ctx["notes"].extend(_ladder_data(ns["ladder_time_fs"], temps, energy, n_atoms)["notes"])
         except ValueError:
             pass  # a shape the generic check reports
     return problems
@@ -1273,7 +1275,7 @@ def _ladder_kinetic_notes(state, temps, energy):
     kinetic = 2.0 * ke / (3.0 * atoms * KB_EV)
     keep = torch.isfinite(kinetic)
     if energy is not None and float(energy.double()[0].abs().median()) <= LADDER["whole_copy_ev"]:
-        blown = scan_blowup_rows((energy.double() - energy.double()[0]).numpy(), LADDER["blowup_ev_per_atom"])
+        blown = _scan_blowup_rows((energy.double() - energy.double()[0]).numpy(), LADDER["blowup_ev_per_atom"])
         keep &= torch.as_tensor(blown == energy.shape[0])
     ranked = [int(i) for i in torch.argsort(temps) if bool(keep[int(i)])]
     notes = []
@@ -1361,6 +1363,8 @@ def check_step(step, notes=None):
     ns = {"__name__": "__main__"}
     with contextlib.redirect_stdout(sys.stderr):
         exec(setup_cell(), ns)
+        with contextlib.redirect_stdout(io.StringIO()):  # the check's own loader call prints nothing
+            exec(LOAD_CELL, ns)  # the notebook's cell before relax_build: the course crystals
     work = ns["work_dir"]
     for earlier in spec.after:
         path = os.path.join(work, STEPS[earlier].file)

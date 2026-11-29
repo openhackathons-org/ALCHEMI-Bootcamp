@@ -85,12 +85,12 @@ def runtime_required_notice(
     )
     return f"""
 <aside{identity} data-runtime-note role="note"
-       style="box-sizing:border-box;{layout};gap:7px;border:1px solid {_BORDER};
+       style="box-sizing:border-box;{layout};gap:7px;border:1px solid #D4D4D4;
               border-left:3px solid {_GREEN};border-radius:8px;
-              background:{_BACKGROUND};color:{_TEXT};
+              background:#FFFFFF;color:#1A1A1A;
               font-family:'NVIDIA Sans',Arial,sans-serif;">
   <strong style="font-size:.92rem;font-weight:700;">Runtime required</strong>
-  <span style="min-width:0;max-width:620px;color:{_MUTED};font-size:.84rem;
+  <span style="min-width:0;max-width:620px;color:#4A4A4A;font-size:.84rem;
                line-height:1.45;overflow-wrap:anywhere;">
     This interactive output may not display properly on GitHub. Open the notebook
     in Jupyter or VS Code, connect to a runtime, and run this cell.

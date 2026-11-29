@@ -1,0 +1,11 @@
+/* A status row under every cell with "cell N", N starting at 0 (the index the agent tools use).
+   The row is part of the page flow, so it cannot overlap the execution counter, the timing line or the toolbar.
+   Remove this file to undo. */
+.jp-Notebook .jp-WindowedPanel-viewport { counter-reset: nbcell -1 !important; }
+.jp-Notebook .jp-WindowedPanel-viewport > .jp-Cell { counter-increment: nbcell !important; }
+.jp-Notebook .jp-WindowedPanel-viewport > .jp-Cell::after {
+  content: "cell " counter(nbcell);
+  display: block; text-align: right; padding: 2px 8px 0 0; pointer-events: none; white-space: nowrap;
+  font: 600 10px/1.2 var(--jp-code-font-family, monospace);
+  color: #76b900;
+}

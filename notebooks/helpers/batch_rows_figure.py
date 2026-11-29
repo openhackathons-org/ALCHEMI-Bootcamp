@@ -21,7 +21,7 @@ from . import common
 from .data_records import PROJECT_ROOT
 
 _STYLES = {
-    "light": PROJECT_ROOT / "shared" / "alchemi-deck.mplstyle",
+    "light": PROJECT_ROOT / "shared" / "alchemi-figure.mplstyle",
     "dark": PROJECT_ROOT / "shared" / "alchemi-deck-dark.mplstyle",
 }
 # One colour per molecule, cycled: NV greens and kit greys that stay apart from their
@@ -33,6 +33,11 @@ _MOLECULE_COLOURS = {
 _INK = {"light": {"ink": "#1A1A1A", "mute": "#6F6F6F", "rule": "#D4D4D4", "wash": "#F4F4F4", "bg": "#FFFFFF"},
         "dark": {"ink": "#F3F4F6", "mute": "#9AA3AB", "rule": "#3A444D", "wash": "#252C32", "bg": "#1A1F23"}}
 INDEX_LABEL = "batch_idx"
+# The course figure width (920 px in the notebook), the height of one data unit, and the share of
+# the figure height the strip takes.
+WIDTH_IN = 9.2
+_INCH_PER_UNIT = 0.62
+_AXES_HEIGHT = 0.96
 
 
 def _theme(theme: str | None) -> str:
@@ -74,17 +79,25 @@ def draw_batch_rows(labels: Sequence[str], counts: Sequence[int], batch_idx: Seq
     th = _theme(theme)
     ink = _INK[th]
     colours = _MOLECULE_COLOURS[th]
+    common.register_course_fonts()  # before the style names the course font
     with plt.style.context(str(_STYLES[th])):
-        fig, ax = plt.subplots(figsize=(7.2, 2.9), dpi=150)
+        return _draw(labels, counts, batch_idx, symbols, total, ink, colours)
+
+
+def _draw(labels, counts, batch_idx, symbols, total, ink, colours) -> Figure:
+    """The drawing itself, inside the course style: every text takes the style's size and colour."""
+
+    size = plt.rcParams["font.size"]
+    label_colour = plt.rcParams["axes.labelcolor"]
+    fig, ax = plt.subplots(figsize=(WIDTH_IN, 2.0))
     ax.set_xlim(-0.02 * total, total * 1.02)
-    ax.set_ylim(-1.15, 2.75)
     ax.axis("off")
 
     starts = [0]
     for c in counts:
         starts.append(starts[-1] + int(c))
     # names sit above the strip; neighbours that would touch go to a second line
-    char_w = total / 92.0  # data units per character at this width, roughly
+    char_w = total / (92.0 * (WIDTH_IN / 7.2) * (9.0 / size))  # data units per character at this width, roughly
     last_end = [-1e9, -1e9, -1e9]   # up to three label lines
     top_level = 0
     for i, (lab, c) in enumerate(zip(labels, counts)):
@@ -97,11 +110,10 @@ def draw_batch_rows(labels: Sequence[str], counts: Sequence[int], batch_idx: Seq
                 ax.plot([k, k], [0.06, 0.94], color=ink["bg"], lw=0.35, alpha=0.55)
         if symbols is not None and total <= 60:
             for k in range(x0, x1):
-                ax.text(k + 0.5, 0.5, symbols[k], ha="center", va="center", fontsize=6.5,
-                        color=_readable_on(col))
+                ax.text(k + 0.5, 0.5, symbols[k], ha="center", va="center", color=_readable_on(col))
         # index band under the strip
         ax.add_patch(Rectangle((x0, -0.95), c, 0.62, facecolor=ink["wash"], edgecolor=ink["rule"], lw=0.8))
-        ax.text((x0 + x1) / 2, -0.64, str(i), ha="center", va="center", fontsize=9, color=ink["ink"],
+        ax.text((x0 + x1) / 2, -0.64, str(i), ha="center", va="center", color=ink["ink"],
                 family="monospace")
         # label: name (bold) over its atom count, centred on the block; a block whose
         # label would touch its left neighbour's moves up one line, with a thin leader
@@ -113,20 +125,21 @@ def draw_batch_rows(labels: Sequence[str], counts: Sequence[int], batch_idx: Seq
         base = 1.08 + 0.54 * level
         if level:
             ax.plot([cx, cx], [1.0, base - 0.02], color=ink["rule"], lw=0.8)
-        ax.text(cx, base, str(c), ha="center", va="bottom", fontsize=8, color=ink["mute"])
-        ax.text(cx, base + 0.24, _pretty(lab), ha="center", va="bottom", fontsize=9, fontweight="bold",
+        ax.text(cx, base, str(c), ha="center", va="bottom", color=label_colour)
+        ax.text(cx, base + 0.24, _pretty(lab), ha="center", va="bottom", fontweight="bold",
                 color=ink["ink"])
     # boundaries across strip and index band
     for s in starts:
         ax.plot([s, s], [-0.95, 1.0], color=ink["ink"], lw=1.4)
-    ax.text(-0.03 * total, -0.64, INDEX_LABEL, ha="right", va="center", fontsize=9, family="monospace",
-            color=ink["mute"])
+    ax.text(-0.03 * total, -0.64, INDEX_LABEL, ha="right", va="center", family="monospace",
+            color=label_colour)
     for s in (0, total):
-        ax.text(s, -1.12, str(s), ha="center", va="top", fontsize=8, color=ink["mute"])
-    # height follows the label lines actually used, so a short set has no empty band on top
-    ax.set_ylim(-1.15, 1.75 + 0.54 * top_level)
-    fig.set_size_inches(7.2, 1.85 + 0.33 * top_level)
-    fig.patch.set_alpha(0.0)
+        ax.text(s, -1.12, str(s), ha="center", va="top", color=label_colour)
+    # height follows the label lines actually used, so a short set has no empty band on top;
+    # one data unit is the same height in inches for every set
+    bottom, top = -1.40, 1.75 + 0.54 * top_level
+    ax.set_ylim(bottom, top)
+    fig.set_size_inches(WIDTH_IN, (top - bottom) * _INCH_PER_UNIT / _AXES_HEIGHT)
     fig.set_layout_engine("none")   # the course style turns on constrained layout; place the axes by hand
-    ax.set_position([0.14, 0.04, 0.84, 0.94])   # room on the left for the batch_idx label
+    ax.set_position([0.10, 1 - _AXES_HEIGHT, 0.88, _AXES_HEIGHT])   # room on the left for the batch_idx label
     return fig

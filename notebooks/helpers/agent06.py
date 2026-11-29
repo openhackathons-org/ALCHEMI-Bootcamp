@@ -4,8 +4,9 @@
 """Helper interface used by Agent 06, Hooked in at every step.
 
 The three molecular complexes and the composed model of the setup cell, the
-session lines and the step-check entry point. The result views live in
-``agent06_views``, the step contracts in ``agent06_check``.
+agent guide and the step-check entry point. The result helpers live in
+``helpers.visualize.agent06`` and are re-exported here; the step contracts
+live in ``agent06_check``.
 """
 
 from __future__ import annotations
@@ -13,29 +14,30 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from .agent06_views import (
-    plot_displacement,
-    plot_interaction,
-    plot_separation,
-    show_retired,
-    show_run,
+from .visualize.agent06 import (
+    visualize_displacement,
+    visualize_frames_and_log,
+    visualize_interaction_energy,
+    visualize_retired,
+    visualize_separation,
 )
 from .common import configure_tutorial as _configure_tutorial
 
 __all__ = [
     "configure_tutorial",
     "make_work_dir",
-    "plot_displacement",
-    "plot_interaction",
-    "plot_separation",
     "prepare_complexes",
-    "show_retired",
-    "show_run",
     "show_session",
+    "visualize_displacement",
+    "visualize_frames_and_log",
+    "visualize_interaction_energy",
+    "visualize_retired",
+    "visualize_separation",
 ]
 
 WORK_DIR = Path(__file__).resolve().parents[1] / "agent06_work"
 NOTEBOOK = "notebooks/alchemi-agent-06-hooked-in-at-every-step.ipynb"
+AGENT_GUIDE = Path(__file__).resolve().parents[1] / "AGENT-GUIDE.md"
 
 # The three default complexes, in the order of ``complexes``: saved, verified structures
 # (see data/agent06/README.md). To change a complex, change its file name here. A second
@@ -71,17 +73,35 @@ def configure_tutorial() -> None:
     _configure_tutorial()
 
 
-def show_session() -> None:
-    """Print what the learner gives their agent at the start of the session."""
+def _in_kernel() -> bool:
+    """True inside a running IPython kernel, such as a notebook's."""
 
+    try:
+        from IPython import get_ipython
+    except ImportError:
+        return False
+    shell = get_ipython()
+    return shell is not None and getattr(shell, "kernel", None) is not None
+
+
+def show_session() -> None:
+    """Show the agent guide, ``notebooks/AGENT-GUIDE.md``, once, then the three lines of this lesson.
+
+    Inside a notebook kernel the guide is shown rendered; without a kernel (a
+    script) its text is printed.
+    """
+
+    guide = AGENT_GUIDE.read_text(encoding="utf-8")
+    if _in_kernel():
+        from IPython.display import Markdown, display
+
+        display(Markdown(guide))
+    else:
+        print(guide)
     print(
-        "Give these to your agent when you start the session:\n"
-        f"  notebook    {NOTEBOOK}\n"
-        "  helpers     from helpers import agent06 as helpers\n"
-        "  work in     notebooks/agent06_work/\n"
-        "  check with  python -m helpers.agent06 check <step>\n"
-        "  each file   runs in a notebook cell (%load), after the earlier files\n"
-        "  always      run the check from notebooks/ after you write a file, and fix\n              what it reports; <step> is the file name without .py"
+        f"notebook    {NOTEBOOK}\n"
+        "helpers     from helpers import agent06 as helpers\n"
+        "work in     notebooks/agent06_work/"
     )
 
 
@@ -212,8 +232,36 @@ def load_default_complexes() -> tuple[list, list[str], list[int]]:
     return structures, names, sizes
 
 
+SOURCE = "NCI Atlas (J. Řezáč and contributors, CC BY 4.0)"
+
+# The facts an agent cannot know from the data or the official skill; printed by
+# prepare_complexes() after its data line, one line each.
+AGENT_NOTES = (
+    "in complex i the first fragment_a_sizes[i] atoms are fragment A, the rest fragment B",
+    "every complex and each of its fragments is neutral",
+    "the complexes are at rest (zero velocities)",
+    "stop_step holds -1 for a complex that ran to the end",
+)
+
+
+def _data_line(structures, names) -> str:
+    """The loader's line: what the data is, the sizes and the source."""
+
+    sizes = [len(s) for s in structures]
+    counts = ", ".join(str(n) for n in sizes[:-1]) + f" and {sizes[-1]}"
+    return (
+        f"prepare_complexes: three molecular complexes at their equilibrium geometries, "
+        f"{counts} atoms: {', '.join(names)}; {SOURCE}; "
+        'with the composed model of "Made to order"'
+    )
+
+
 def prepare_complexes():
     """Return ``(complexes, composed_model, fragment_a_sizes)``.
+
+    Prints one line on the data, then one ``note for your agent:`` line for each
+    of the facts below that an agent cannot know on its own: the fragment split,
+    the charges, that the complexes are at rest, and the ``-1`` convention.
 
     ``complexes`` is a list of three ``AtomicData``, one molecular complex each,
     at its equilibrium geometry and at rest, on the GPU when there is one. Each
@@ -248,7 +296,11 @@ def prepare_complexes():
         )
         data.add_node_property("forces", torch.zeros_like(data.positions))
         complexes.append(data)
-    return complexes, _composed_model(device), fragment_a_sizes
+    model = _composed_model(device)
+    print(_data_line(structures, names))
+    for note in AGENT_NOTES:
+        print(f"note for your agent: {note}")
+    return complexes, model, fragment_a_sizes
 
 
 if __name__ == "__main__":

@@ -7,7 +7,7 @@ from nvalchemi.neighbors import compute_neighbors
 from helpers import agent01 as helpers
 
 # The saved default: caffeine, 24 atoms, neutral, as ASE Atoms (positions in Angstrom).
-my_molecule = helpers.load_default_molecule()
+my_molecule = helpers.load_caffeine()
 
 # AIMNet2 on the GPU when one is present, energy only.
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")

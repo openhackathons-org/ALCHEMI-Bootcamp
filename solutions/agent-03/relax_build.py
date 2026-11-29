@@ -5,7 +5,7 @@ from nvalchemi.models.mace import MACEWrapper
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 # One Batch holds all crystals (one graph each); every graph keeps its own cell and pbc.
-crystals = helpers.load_crystals(n_crystals)
+# crystals: the list of ASE Atoms the notebook loaded with helpers.load_crystals(n_crystals).
 crystal_batch = Batch.from_data_list([AtomicData.from_atoms(a) for a in crystals]).to(device)
 
 # Built-in MACE-MPA-0 wrapper. float32 weights match the float32 batch (the optimizer and the

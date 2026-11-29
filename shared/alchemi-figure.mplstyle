@@ -1,5 +1,5 @@
-# Light plot style matching the MIT deck charts: white, thin grey grid, grey
-# series, one green emphasised series, open markers for references.
+# Light plot style matching the MIT deck charts: white, no grid, grey series,
+# one green emphasised series, open markers for references.
 # Colours as in shared/alchemi-deck.mplstyle.
 figure.facecolor: FFFFFF
 savefig.facecolor: FFFFFF
@@ -10,8 +10,7 @@ axes.labelcolor: 4A4A4A
 axes.titlecolor: 1A1A1A
 axes.spines.top: False
 axes.spines.right: False
-axes.grid: True
-axes.grid.axis: y
+axes.grid: False
 axes.axisbelow: True
 # C0 main result (green), C1 baseline (mid grey), C2 light grey, C3 deep green, C4 reference (ink)
 axes.prop_cycle: cycler('color', ['76B900', '6F6F6F', 'B8B8B8', '4B7A00', '1A1A1A'])
@@ -22,14 +21,15 @@ lines.markersize: 6
 text.color: 1A1A1A
 xtick.color: 6F6F6F
 ytick.color: 6F6F6F
-xtick.labelcolor: 6F6F6F
-ytick.labelcolor: 6F6F6F
+# tick labels in the axis label colour; the tick marks stay grey
+xtick.labelcolor: 4A4A4A
+ytick.labelcolor: 4A4A4A
 legend.frameon: False
 legend.labelcolor: 4A4A4A
 
 # ---- Course figure standard (draft, 2026-11-25) ----------------------------
 # One width: 920 px in the notebook = 9.2 in at 100 px per inch. Saved at 2x.
-# Text in px at that width (pt = px x 0.72): title 15, labels 13, small 11.
+# Text in px at that width (pt = px x 0.72): title 15, every other text 13.
 figure.figsize: 9.2, 4.0
 figure.dpi: 100
 savefig.dpi: 200
@@ -47,13 +47,15 @@ axes.titlesize: 10.8
 axes.titleweight: bold
 axes.titlelocation: left
 axes.titlepad: 8
-# 13 px: axis labels
+# 13 px: axis labels, and tick labels at the same size
 axes.labelsize: 9.36
-# 11 px: tick labels
-xtick.labelsize: 7.92
-ytick.labelsize: 7.92
+xtick.labelsize: 9.36
+ytick.labelsize: 9.36
 # 13 px: legend
 legend.fontsize: 9.36
 legend.title_fontsize: 9.36
 figure.titlesize: 10.8
 figure.titleweight: bold
+# 13 px, regular: supxlabel and supylabel match the axis labels
+figure.labelsize: 9.36
+figure.labelweight: normal

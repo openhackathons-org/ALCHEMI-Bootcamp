@@ -62,8 +62,7 @@ SETUP_CELL = (
     "helpers.configure_tutorial()\n"
     "work_dir = helpers.make_work_dir()\n"
     "complexes, composed_model, fragment_a_sizes = helpers.prepare_complexes()\n"
-    "run_settings = dict(temperature=1000.0, dt=1.0, friction=0.01, n_steps=1000)\n"
-    "helpers.show_session()\n"
+    "run_settings = dict(temperature=1000.0, dt=1.0, friction=0.01, n_steps=1000, seed=0)\n"
 )
 
 STILL = 1.0e-6  # Å: a complex that moves less than this between saved frames stands still
@@ -669,7 +668,7 @@ def setup_namespace(n_steps: int | None = None) -> dict:
     """Run the setup cell and return its namespace; ``n_steps`` shortens the run."""
 
     ns: dict[str, Any] = {"__name__": "__main__"}
-    with contextlib.redirect_stdout(sys.stderr):
+    with open(os.devnull, "w") as quiet, contextlib.redirect_stdout(quiet):  # the loader's lines print nothing here
         exec(SETUP_CELL, ns)
     if n_steps is not None:
         ns["run_settings"]["n_steps"] = int(n_steps)

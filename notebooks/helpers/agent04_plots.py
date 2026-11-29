@@ -1,15 +1,15 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Plotters of Agent 04, Made to order.
+"""Figures and tables of Agent 04, Made to order.
 
-``plot_interaction_curves``, ``plot_ncia_accuracy``, ``show_single_molecule_check``
-and ``show_conformers``. Each takes the names the learner's agent leaves in the
-notebook and does the rest.
-Every plotter has three layers: a ``*_data`` function that returns the numbers,
-a ``build_*`` function that draws the Matplotlib figure in the course figure
-standard (``shared/alchemi-figure.mplstyle``, light, 920 px wide), and the
-public function that shows it.
+The result helpers that show them, ``visualize_interaction_curves``,
+``visualize_ncia_accuracy``, ``visualize_single_molecule_check`` and
+``visualize_conformers``, live in ``visualize/agent04.py``. Every figure has a
+``*_data`` function that returns the numbers, a ``*_summary`` line where the
+helper prints them, and a ``build_*`` function that draws the Matplotlib
+figure in the course figure standard (``shared/alchemi-figure.mplstyle``,
+light, 920 px wide).
 """
 
 from __future__ import annotations
@@ -52,6 +52,19 @@ CURVES_LABELS = {
         "propyne - methyl azide": "propyne–methyl azide",
     },
 }
+# The plain line each show helper prints under its figure, for the agent's analysis.
+SUMMARY_LINES = {
+    "curves": ("mean absolute error against the reference, kcal/mol, over the {n} scan points and, in brackets, "
+               "per pair ({pairs}): {values}"),
+    "curves_value": "{key} {mae:.2f} ({per_pair})",
+    "curves_d3": "d3 (bare MLIP with D3, added by the helper) {mae:.2f} ({per_pair})",
+    "ncia": ("mean absolute error against the reference over the {n} NCIA pairs, kcal/mol: ncia_energy {mae:.2f}; "
+             "bare MLIP (computed by the helper) {bare:.2f}"),
+    "ethanol": ("ethanol, largest force on an atom, eV/Å: bare MLIP {network:.2f}, with D3 {d3:.2f}, "
+                "with electrostatics {coulomb:.2f}, with both {all:.2f}; O-H after relaxing, Å: "
+                "bare MLIP {oh_network:.3f}, with both {oh_all:.3f}"),
+    "conformers": "energy of the highest relaxed conformer above the lowest: {span:.2f} kcal/mol",
+}
 NCIA_LABELS = {
     "title": "MAE {mae:.2f} kcal/mol",
     "xlabel": "Reference interaction energy [kcal/mol]",
@@ -81,7 +94,7 @@ RANKING_LABELS = {
     "title": "Lowest five conformers by energy",
     "header": ("Rank", "phi [degrees]", "psi [degrees]", "Energy above the lowest [kcal/mol]"),
 }
-SHOW_RANKING = False  # False: show_conformers shows the map and the viewer; True adds the ranking table
+SHOW_RANKING = False  # False: visualize_conformers shows the map and the viewer; True adds the ranking table
 # Alternative texts of the pictures the helper draws: one sentence on what each shows.
 ALT_TEXTS = {
     "curves": ("Interaction energy against separation for each molecule pair, one line per model and the "
@@ -249,11 +262,11 @@ def d3_scan_energy() -> np.ndarray:
         from nvalchemi.data import AtomicData, Batch
         from nvalchemi.models import DFTD3ModelWrapper
 
-        from .agent04 import d3_settings, load_nci_scans
+        from .agent04 import _nci_scans, d3_settings
         from .model_support import prepare_model_batch
 
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        atoms, _ = load_nci_scans()
+        atoms, _ = _nci_scans()
         d3 = DFTD3ModelWrapper(**d3_settings()).to(device).eval()
         d3.set_config("active_outputs", {"energy"})
         batch = Batch.from_data_list([AtomicData.from_atoms(a) for a in atoms]).to(device)
@@ -353,17 +366,20 @@ def build_interaction_figure(data: Mapping[str, Any]) -> Any:
     return figure
 
 
-def plot_interaction_curves(scan_labels: Sequence[Mapping[str, Any]], **energies: Any) -> None:
-    """Plot E(AB) - E(A) - E(B) along the three scans, one line per energy keyword.
+def curves_summary(data: Mapping[str, Any]) -> str:
+    """The line printed under the curves: each energy keyword's MAE over all scan points and per pair, kcal/mol."""
 
-    Keywords: ``base``, ``composed``, ``no_d3`` and ``wrapped`` (each (90, 1)
-    in eV). The CCSD(T)/CBS references are drawn as open circles and each line's
-    MAE is in the legend. With ``base`` and ``no_d3`` the plot also shows the
-    bare MLIP with D3, which this helper computes with Toolkit's D3 term.
-    """
-
-    data = interaction_curves_data(scan_labels, **energies)
-    _show(lambda: build_interaction_figure(data), ALT_TEXTS["curves"])
+    pair = np.asarray(data["pair"])
+    names = list(dict.fromkeys(data["pair"]))
+    values = []
+    for key, line in data["lines"].items():
+        per_pair = ", ".join(
+            f"{float(np.abs(line[pair == n] - data['reference'][pair == n]).mean()):.2f}" for n in names
+        )
+        template = SUMMARY_LINES["curves_d3"] if key == "d3" else SUMMARY_LINES["curves_value"]
+        values.append(template.format(key=key, mae=data["mae"][key], per_pair=per_pair))
+    pairs = ", ".join(CURVES_LABELS["panels"].get(n, n) for n in names)
+    return SUMMARY_LINES["curves"].format(n=len(data["reference"]), pairs=pairs, values="; ".join(values))
 
 
 # ---------------------------------------------------------------------------
@@ -398,21 +414,37 @@ def build_ncia_figure(data: Mapping[str, Any]) -> Any:
     axis.set_xlim(lo, hi)
     axis.set_ylim(lo, hi)
     axis.set_aspect("equal")
-    axis.grid(axis="x")
     axis.set_title(NCIA_LABELS["title"].format(mae=data["mae"]))
     axis.set_xlabel(NCIA_LABELS["xlabel"])
     axis.set_ylabel(NCIA_LABELS["ylabel"])
     return figure
 
 
-def plot_ncia_accuracy(ncia_energy: Any) -> None:
-    """Plot predicted against CCSD(T)/CBS interaction energy for the 205 NCIA complexes.
+_BARE_NCIA_CACHE: dict[str, np.ndarray] = {}
 
-    ``ncia_energy`` has shape (615, 1) in eV, AB, A, B per complex in loader order.
+
+def bare_ncia_energy() -> np.ndarray:
+    """Return the bare AIMNet2 energy in eV of the 615 NCIA structures, shape (615,), loader order.
+
+    Loads AIMNet2 as it comes with ``AIMNet2Wrapper.from_checkpoint``, on CUDA when available,
+    for the comparison line under the NCIA plot. The result is cached.
     """
 
-    data = ncia_accuracy_data(ncia_energy)
-    _show(lambda: build_ncia_figure(data), ALT_TEXTS["ncia"])
+    if "energy" not in _BARE_NCIA_CACHE:
+        import torch
+        from nvalchemi.data import AtomicData, Batch
+        from nvalchemi.models.aimnet2 import AIMNet2Wrapper
+
+        from .agent04 import _ncia
+        from .model_support import model_checkpoint, prepare_model_batch
+
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        model = AIMNet2Wrapper.from_checkpoint(model_checkpoint(), device=device).eval()
+        model.set_config("active_outputs", {"energy"})
+        batch = Batch.from_data_list([AtomicData.from_atoms(a) for a in _ncia()["structures"]]).to(device)
+        batch = prepare_model_batch(batch, model)
+        _BARE_NCIA_CACHE["energy"] = _array(model(batch)["energy"].detach()).reshape(-1)
+    return _BARE_NCIA_CACHE["energy"]
 
 
 # ---------------------------------------------------------------------------
@@ -582,15 +614,12 @@ def build_single_molecule_table(data: Mapping[str, Any]) -> Any:
     return figure
 
 
-def show_single_molecule_check(aimnet_model: Any, composed_model: Any) -> None:
-    """Show ethanol's largest force on an atom with four models, and O-H after relaxing.
+def ethanol_summary(data: Mapping[str, Any]) -> str:
+    """The line printed under the ethanol table: the four largest forces and the two O-H lengths."""
 
-    Takes the learner's bare AIMNet2 model and composed model; builds the D3-only
-    and electrostatics-only variants from them with Toolkit pieces.
-    """
-
-    data = single_molecule_check_data(aimnet_model, composed_model)
-    _show(lambda: build_single_molecule_table(data), ALT_TEXTS["ethanol"])
+    return SUMMARY_LINES["ethanol"].format(
+        **data["largest_force"], oh_network=data["oh_relaxed"]["network"], oh_all=data["oh_relaxed"]["all"]
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -668,6 +697,13 @@ def conformers_data(
     }
 
 
+def conformers_summary(data: Mapping[str, Any]) -> str:
+    """The line printed under the map: the energy span of the relaxed conformers in kcal/mol."""
+
+    energy = np.asarray(data["energy"], dtype=float)
+    return SUMMARY_LINES["conformers"].format(span=float((energy.max() - energy.min()) * KCAL_PER_EV))
+
+
 def rank_conformers(end: np.ndarray, energy: np.ndarray, count: int = _RANKING_ROWS) -> list[dict[str, Any]]:
     """Return the ``count`` lowest conformers by energy (stable sort), with energy above the lowest in kcal/mol."""
 
@@ -726,7 +762,6 @@ def build_conformers_figure(data: Mapping[str, Any]) -> Any:
     axis.set_xticks(range(-180, 181, 90))
     axis.set_yticks(range(-180, 181, 90))
     axis.set_aspect("equal")
-    axis.grid(axis="x")
     axis.set_title(CONFORMERS_LABELS["title"].format(n_starts=data["n_starts"], k=data["k"]))
     axis.set_xlabel(CONFORMERS_LABELS["xlabel"])
     axis.set_ylabel(CONFORMERS_LABELS["ylabel"])
@@ -738,34 +773,7 @@ def build_conformers_figure(data: Mapping[str, Any]) -> Any:
         textcoords="offset points",
         ha="left",
         va="top",
-        fontsize=plt.rcParams["xtick.labelsize"],  # 11 px footnote size of the style
         color=pal["mute"],
         annotation_clip=False,
     )
     return figure
-
-
-def show_conformers(
-    conformer_batch: Any,
-    relaxed_conformers: Any,
-    conformer_energy: Any,
-    basin_rule: Mapping[str, Any] | Callable[[np.ndarray], int] | None = None,
-) -> None:
-    """Show the Ramachandran map of the conformer search and the lowest-energy conformer.
-
-    Grey open circles are the starts, green dots the relaxed end points, open
-    diamonds published minima. ``conformer_energy`` is (n,) or (n, 1) in eV.
-    ``basin_rule`` sets how end points are counted as basins; see ``count_basins``.
-    With ``SHOW_RANKING`` a table of the lowest five conformers by energy follows
-    the viewer.
-    """
-
-    from IPython.display import display
-
-    from .viewers import show_molecule
-
-    data = conformers_data(conformer_batch, relaxed_conformers, conformer_energy, basin_rule)
-    _show(lambda: build_conformers_figure(data), ALT_TEXTS["conformers"])
-    display(show_molecule(data["lowest_atoms"]))
-    if SHOW_RANKING:
-        _show(lambda: build_ranking_table(data), ALT_TEXTS["ranking"])

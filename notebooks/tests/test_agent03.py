@@ -22,8 +22,10 @@ sys.path.insert(0, str(_NOTEBOOK_DIR))
 
 import IPython.display as ipy_display
 from helpers import _agent03_loaders, agent03, agent03_check
+from helpers.visualize import agent03 as vis03
+from helpers import _agent03_parked as parked03
 
-PLAN = _NOTEBOOK_DIR / "alchemi-agent-03-ready-made.plan.md"
+NOTEBOOK = _NOTEBOOK_DIR / "alchemi-agent-03-ready-made.ipynb"
 # Draft exercises that are not in the plan or the notebook (the timestep scan left 03).
 DRAFT_STEPS = {"timestep_scan"}
 PLANNED_STEPS = {k: v for k, v in agent03_check.STEPS.items() if k not in DRAFT_STEPS}
@@ -55,55 +57,119 @@ def _texts(figure) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
-# The plan: names, files and helper calls
+# The notebook: names, files and helper calls
 # ---------------------------------------------------------------------------
 
 
 def _plan_text() -> str:
-    if not PLAN.exists():
-        pytest.skip("plan file not present")
-    return PLAN.read_text()
+    """The text of every cell of the learner notebook (the framework plan of 28 Nov 2026)."""
+
+    import json
+
+    cells = json.loads(NOTEBOOK.read_text())["cells"]
+    return "\n".join("".join(c["source"]) for c in cells)
 
 
-def test_every_plan_table_matches_its_contract():
+def test_every_step_table_matches_its_contract():
     found: dict[str, list[str]] = {}
-    for row in re.finditer(r"\| output\s*\| (.*?), in `agent03_work/(\w+)\.py` \|", _plan_text()):
+    pattern = r"\| output\s*\| (.*?) \|\n\| file\s*\| `agent03_work/(\w+)\.py` \|"
+    for row in re.finditer(pattern, _plan_text()):
         found[row.group(2)] = re.findall(r"`(\w+)`", row.group(1))
     assert {f"{s}.py" for s in found} == {spec.file for spec in PLANNED_STEPS.values()}
     for step, spec in PLANNED_STEPS.items():
         assert found[spec.file.removesuffix(".py")] == list(spec.names), step
 
 
-def test_load_cells_follow_the_step_order():
-    loads = re.findall(r"%load agent03_work/(\w+\.py)", _plan_text())
+def test_solution_cells_follow_the_step_order():
+    loads = re.findall(r"# without MCP: %load agent03_work/(\w+\.py)", _plan_text())
     assert loads == [spec.file for spec in PLANNED_STEPS.values()]
 
 
-def test_every_helper_call_in_the_plan_exists():
+def test_learner_notebook_has_no_outputs_and_the_course_kernel():
+    import json
+
+    nb = json.loads(NOTEBOOK.read_text())
+    assert nb["metadata"]["kernelspec"]["name"] == "alchemi-core"
+    for cell in nb["cells"]:
+        if cell["cell_type"] == "code":
+            assert cell["outputs"] == [] and cell["execution_count"] is None
+
+
+def test_every_helper_call_in_the_notebook_exists():
     calls = set(re.findall(r"helpers\.(\w+)\(", _plan_text()))
-    assert {
-        "configure_tutorial",
-        "make_work_dir",
-        "show_session",
-        "show_crystal_grid",
-        "plot_force_histograms",
-        "plot_batch_speedup",
-        "plot_start_temperature",
-        "plot_energy_drift",
-        "show_speed_table",
-    } <= calls
+    assert {"configure_tutorial", "make_work_dir", "load_crystals", "load_copper_crystal"} <= calls
+    assert "show_session" not in calls  # the agent guide left the setup cell (SPEC-V2 section 12)
     for name in calls:
         assert callable(getattr(agent03, name)), name
 
 
-def test_plan_calls_use_these_arguments():
-    plan = _plan_text()
-    assert "helpers.show_crystal_grid(crystal_batch, start_max_force)" in plan
-    assert "helpers.plot_force_histograms(start_max_force, relaxed_max_force, force_threshold)" in plan
-    assert "helpers.plot_batch_speedup(batch_seconds, single_seconds, len(start_max_force))" in plan
-    assert "helpers.plot_start_temperature(start_temperature)" in plan
-    assert "helpers.plot_energy_drift(time_fs, crystal_energy, md_batch)" in plan
-    assert "helpers.show_speed_table(speed_table, setting_roles)" in plan
+VISUALIZE = {  # every result helper and the names it takes, in order
+    "visualize_crystal_forces": ["crystal_batch", "start_max_force"],
+    "visualize_relaxed_forces": ["start_max_force", "relaxed_max_force", "force_threshold"],
+    "visualize_batch_speedup": ["batch_seconds", "single_seconds", "n_structures"],
+    "visualize_start_temperature": ["start_temperature"],
+    "visualize_energy_drift": ["time_fs", "crystal_energy", "md_batch"],
+    "visualize_temperature_ladder": ["ladder_time_fs", "replica_temperature", "replica_energy"],
+    "visualize_speed_table": ["speed_table", "setting_roles"],
+}
+OLD_NAMES = [
+    "show_crystal_grid", "plot_force_histograms", "plot_batch_speedup", "plot_start_temperature",
+    "plot_energy_drift", "plot_timestep_scan", "plot_temperature_ladder", "show_speed_table",
+]
+
+
+def test_result_helpers_live_in_visualize_and_are_re_exported():
+    import inspect
+
+    for name, params in VISUALIZE.items():
+        function = getattr(vis03, name)
+        assert getattr(agent03, name) is function, name
+        assert list(inspect.signature(function).parameters) == params, name
+        doc = function.__doc__ or ""
+        assert "Takes" in doc and "Prints" in doc, name
+    for name in OLD_NAMES:
+        assert not hasattr(agent03, name) and not hasattr(vis03, name), name
+        assert name not in _plan_text(), name
+    assert sorted(vis03.__all__) == sorted(VISUALIZE)
+    import inspect as _inspect
+
+    public = [n for n, f in _inspect.getmembers(vis03, _inspect.isfunction)
+              if not n.startswith("_") and f.__module__ == vis03.__name__]
+    assert sorted(public) == sorted(VISUALIZE)  # every other function of the module is private
+    # the timestep scan has no cells in the notebook: its view is parked outside helpers/visualize/
+    assert not hasattr(agent03, "visualize_timestep_scan") and not hasattr(vis03, "visualize_timestep_scan")
+    assert callable(parked03.visualize_timestep_scan)
+
+
+def test_every_step_asks_for_the_analysis_between_solution_and_results():
+    import json
+
+    cells = json.loads(NOTEBOOK.read_text())["cells"]
+    ask = "🔍 Ask your agent to analyze the results."
+    solutions = [i for i, c in enumerate(cells) if "".join(c["source"]).startswith("# your agent writes this step here")]
+    assert len(solutions) == len(PLANNED_STEPS)
+    for i in solutions:
+        request, results = cells[i + 1], cells[i + 2]
+        assert request["cell_type"] == "markdown" and request["id"] == cells[i]["id"] + "-ask"
+        assert "".join(request["source"]) == ask
+        assert results["cell_type"] == "code" and "".join(results["source"]) == "# Analyze results - placeholder for agentic output"
+    assert sum("".join(c["source"]) == ask for c in cells) == len(PLANNED_STEPS)
+
+
+def test_steps_have_one_results_cell_and_no_show_row_or_done_when():
+    import json
+
+    cells = json.loads(NOTEBOOK.read_text())["cells"]
+    results = [cells[i + 1] for i, c in enumerate(cells) if c["id"].endswith("-ask")]
+    assert len(results) == len(PLANNED_STEPS)
+    for cell in results:
+        assert cell["cell_type"] == "code" and "".join(cell["source"]) == "# Analyze results - placeholder for agentic output"
+    text = _plan_text()
+    assert "| show" not in text and "Done when" not in text
+    assert "Ask your agent to analyse" not in text and "Ask your agent for" not in text
+    assert "check with" not in text and "prompt-check" not in text
+    analysis = "*Your agent writes its analysis here. Without MCP, paste it from the chat.*"
+    assert sum("".join(c["source"]) == analysis for c in cells) == len(PLANNED_STEPS)
 
 
 def test_setup_cell_runs_the_planned_lines():
@@ -111,7 +177,8 @@ def test_setup_cell_runs_the_planned_lines():
     assert lines[0] == "from helpers import agent03 as helpers"
     assert lines[1] == "helpers.configure_tutorial()"
     assert lines[2] == "work_dir = helpers.make_work_dir()"
-    assert lines[-1] == "helpers.show_session()"
+    assert lines[-1] == "n_temperatures = " + lines[-1].split(" = ")[1]
+    assert "show_session" not in agent03_check.SETUP_CELL
 
 
 def test_after_lists_follow_step_order():
@@ -130,7 +197,7 @@ def test_contract_units_and_shapes():
     names = {n: s for step in agent03_check.STEPS.values() for n, s in step.names.items()}
     assert names["start_max_force"].shape == ("n_structures",)
     assert names["start_max_force"].unit == "eV/Å"
-    assert names["single_seconds"].shape == (3,)
+    assert names["single_seconds"].shape == (2,)
     assert names["crystal_energy"].shape == ("n_saved", "n_structures")
     assert names["crystal_energy"].unit == "eV"
     assert names["time_fs"].increasing and names["time_fs"].unit == "fs"
@@ -142,18 +209,26 @@ def test_contract_units_and_shapes():
 # ---------------------------------------------------------------------------
 
 
-def test_show_session_text(capsys):
+LESSON_LINES = (
+    "  notebook    notebooks/alchemi-agent-03-ready-made.ipynb\n"
+    "  helpers     from helpers import agent03 as helpers\n"
+    "  work in     notebooks/agent03_work/\n"
+)
+
+
+def test_show_session_in_a_kernel_renders_the_guide_once(capsys, shown, monkeypatch):
+    monkeypatch.setattr(agent03, "_in_kernel", lambda: True)
     agent03.show_session()
-    assert capsys.readouterr().out == (
-        "Give these to your agent when you start the session:\n"
-        "  notebook    notebooks/alchemi-agent-03-ready-made.ipynb\n"
-        "  helpers     from helpers import agent03 as helpers\n"
-        "  work in     notebooks/agent03_work/\n"
-        "  check with  python -m helpers.agent03 check <step>\n"
-        "  each file   runs in a notebook cell (%load), after the earlier files\n"
-        "  always      run the check from notebooks/ after you write a file, and fix\n"
-        "              what it reports; <step> is the file name without .py\n"
-    )
+    guide = (_NOTEBOOK_DIR / "AGENT-GUIDE.md").read_text(encoding="utf-8")
+    assert len(shown) == 1 and shown[0].data == guide  # rendered as Markdown
+    assert capsys.readouterr().out == LESSON_LINES  # the guide is not printed a second time
+
+
+def test_show_session_in_a_script_prints_the_guide(capsys, shown):
+    agent03.show_session()  # pytest runs no IPython kernel
+    guide = (_NOTEBOOK_DIR / "AGENT-GUIDE.md").read_text(encoding="utf-8")
+    assert shown == []
+    assert capsys.readouterr().out == guide.rstrip("\n") + "\n\n" + LESSON_LINES
 
 
 def test_every_step_name_is_its_file_name_without_py():
@@ -216,6 +291,27 @@ def test_load_crystals_picks_evenly_from_the_built_set():
         assert np.array_equal(f.positions, built[i].positions)
 
 
+def test_loaders_print_their_data_line_and_notes(capsys):
+    agent03.load_crystals(200)
+    assert capsys.readouterr().out.splitlines() == [
+        "load_crystals: 200 crystals of 8 to 128 atoms, 8,722 atoms in all: metals, semiconductors "
+        "and salts built with ASE from published lattice constants, every atom rattled by 0.1 Å",
+        "note for your agent: these crystals use float32; a model must use the same precision",
+        "note for your agent: before you time a run, make one warm-up run, so that kernel compilation "
+        "is not counted",
+    ]
+    agent03.load_crystals(5)
+    first = capsys.readouterr().out.splitlines()[0]
+    sizes = [len(a) for a in agent03.load_crystals(5)]
+    capsys.readouterr()
+    assert first.startswith(f"load_crystals: 5 crystals of {min(sizes)} to {max(sizes)} atoms, {sum(sizes):,} atoms")
+    agent03.load_copper_crystal()
+    assert capsys.readouterr().out == (
+        "load_copper_crystal: fcc copper, 64 atoms, built with ASE from its lattice constant; every atom "
+        "on its lattice site, so it needs no relaxation\n"
+    )
+
+
 def test_load_crystals_other_counts():
     assert len(agent03.load_crystals(5)) == 5
     assert len(agent03.load_crystals(1)) == 1
@@ -244,7 +340,7 @@ FORCE_RELAXED = np.array([0.049, 0.031, 0.0499, 0.02, 0.045, 0.011, 0.038, 0.04]
 
 
 def test_grid_has_one_box_per_crystal_and_a_force_colorbar():
-    figure = agent03.build_crystal_grid_figure(SimpleNamespace(num_graphs=8), FORCE_START)
+    figure = vis03._build_crystal_grid_figure(SimpleNamespace(num_graphs=8), FORCE_START)
     assert any("Largest force [eV/Å]" == t for t in _texts(figure))
     mesh = figure.axes[0].collections[0]
     assert mesh.get_array().count() == 8  # masked cells are not boxes
@@ -252,12 +348,12 @@ def test_grid_has_one_box_per_crystal_and_a_force_colorbar():
 
 def test_grid_with_200_crystals_uses_rows_of_25():
     force = np.linspace(0.1, 20, 200)
-    figure = agent03.build_crystal_grid_figure(SimpleNamespace(num_graphs=200), force)
+    figure = vis03._build_crystal_grid_figure(SimpleNamespace(num_graphs=200), force)
     assert figure.axes[0].get_xlim() == (0, 25) and figure.axes[0].get_ylim() == (8, 0)
 
 
 def test_grid_reddest_box_is_the_largest_force():
-    figure = agent03.build_crystal_grid_figure(SimpleNamespace(num_graphs=8), FORCE_START)
+    figure = vis03._build_crystal_grid_figure(SimpleNamespace(num_graphs=8), FORCE_START)
     mesh = figure.axes[0].collections[0]
     rgba = mesh.to_rgba(mesh.get_array())
     red = rgba.reshape(-1, 4)[:, 0] - rgba.reshape(-1, 4)[:, 1]
@@ -266,21 +362,21 @@ def test_grid_reddest_box_is_the_largest_force():
 
 def test_grid_rejects_a_mismatch():
     with pytest.raises(ValueError, match="holds 3 crystals"):
-        agent03.build_crystal_grid_figure(SimpleNamespace(num_graphs=3), FORCE_START)
+        vis03._build_crystal_grid_figure(SimpleNamespace(num_graphs=3), FORCE_START)
 
 
 def test_histogram_left_is_relaxed_and_right_is_the_start():
-    figure = agent03.build_force_histograms_figure(FORCE_START, FORCE_RELAXED, 0.05)
+    figure = vis03._build_force_histograms_figure(FORCE_START, FORCE_RELAXED, 0.05)
     left, right = figure.axes
     assert "after relaxation" in left.get_xlabel() and "start" in right.get_xlabel()
     assert left.get_ylabel() == "Number of crystals"
-    data = agent03.histogram_data(FORCE_START, FORCE_RELAXED, 0.05)
+    data = vis03._histogram_data(FORCE_START, FORCE_RELAXED, 0.05)
     assert data["relaxed"].sum() == 8 and data["start"].sum() == 8
 
 
 def test_histogram_threshold_is_a_bin_edge_and_a_dashed_line():
-    figure = agent03.build_force_histograms_figure(FORCE_START, FORCE_RELAXED, 0.05)
-    data = agent03.histogram_data(FORCE_START, FORCE_RELAXED, 0.05)
+    figure = vis03._build_force_histograms_figure(FORCE_START, FORCE_RELAXED, 0.05)
+    data = vis03._histogram_data(FORCE_START, FORCE_RELAXED, 0.05)
     assert np.isclose(data["edges"], 0.05).any()
     for axis in figure.axes:
         lines = [ln for ln in axis.lines if ln.get_linestyle() == "--"]
@@ -289,7 +385,7 @@ def test_histogram_threshold_is_a_bin_edge_and_a_dashed_line():
 
 
 def test_histogram_relaxed_all_below_threshold():
-    data = agent03.histogram_data(FORCE_START, FORCE_RELAXED, 0.05)
+    data = vis03._histogram_data(FORCE_START, FORCE_RELAXED, 0.05)
     assert data["relaxed_above"] == 0
     edge = int(np.argmin(np.abs(data["edges"] - 0.05)))
     assert data["relaxed"][:edge].sum() == 8 and data["relaxed"][edge:].sum() == 0
@@ -299,21 +395,21 @@ def test_histogram_relaxed_all_below_threshold():
 def test_histogram_counts_relaxed_values_above_the_line():
     relaxed = FORCE_RELAXED.copy()
     relaxed[0] = 0.0502
-    assert agent03.histogram_data(FORCE_START, relaxed, 0.05)["relaxed_above"] == 1
+    assert vis03._histogram_data(FORCE_START, relaxed, 0.05)["relaxed_above"] == 1
 
 
 def test_histogram_survives_zero_forces_and_tensors():
     torch = pytest.importorskip("torch")
-    figure = agent03.build_force_histograms_figure(
+    figure = vis03._build_force_histograms_figure(
         torch.tensor([0.0, 1.0, 5.0]), torch.tensor([0.0, 0.01, 0.04]), torch.tensor(0.05)
     )
     assert len(figure.axes) == 2
 
 
 def test_speedup_projects_the_one_by_one_bar():
-    data = agent03.speedup_data(2.0, [10.0, 20.0, 30.0], 200)
+    data = vis03._speedup_data(2.0, [10.0, 20.0, 30.0], 200)
     assert data == {"batched": 2.0, "one_by_one": 20.0 * 200, "n_timed": 3}
-    figure = agent03.build_batch_speedup_figure(2.0, [10.0, 20.0, 30.0], 200)
+    figure = vis03._build_batch_speedup_figure(2.0, [10.0, 20.0, 30.0], 200)
     heights = [p.get_height() for p in figure.axes[0].patches]
     assert heights == pytest.approx([2.0, 4000.0])
     figure.canvas.draw()
@@ -326,13 +422,13 @@ def test_speedup_projects_the_one_by_one_bar():
 
 def test_speedup_takes_tensors():
     torch = pytest.importorskip("torch")
-    data = agent03.speedup_data(torch.tensor(1.5), torch.tensor([1.0, 2.0, 3.0]), 10)
+    data = vis03._speedup_data(torch.tensor(1.5), torch.tensor([1.0, 2.0, 3.0]), 10)
     assert data["batched"] == 1.5 and data["one_by_one"] == 20.0
 
 
 def test_start_temperature_axis_starts_at_zero():
     temperature = np.full(200, 300.0) + np.linspace(-2e-4, 2e-4, 200)
-    figure = agent03.build_start_temperature_figure(temperature)
+    figure = vis03._build_start_temperature_figure(temperature)
     axis = figure.axes[0]
     assert axis.get_ylim()[0] == 0 and axis.get_ylim()[1] > 300
     assert len(axis.lines[0].get_xdata()) == 200
@@ -349,7 +445,7 @@ def _scan_inputs(n_saved=11, dts=(0.5, 1.0, 2.0, 4.0)):
 
 
 def _ladder_inputs(n_saved=31, temps=(300.0, 840.0, 1380.0, 1920.0, 2460.0, 3000.0)):
-    """A fake ladder: time_fs, replica_temperature, replica_energy (n_saved, n_temperatures) eV/atom.
+    """A fake ladder: ladder_time_fs, replica_temperature, replica_energy (n_saved, n_temperatures) eV/atom.
 
     Each copy's energy rises from the lattice value to 1.5 kT per atom above it, so hotter copies
     sit above cooler ones.
@@ -371,7 +467,7 @@ def _drift_inputs(scale=1e-3, n_saved=11, n=4):
 
 def test_energy_drift_is_per_atom_from_the_start_in_mev():
     time, energy, atoms = _drift_inputs()
-    data = agent03.drift_data(time, energy, atoms)
+    data = vis03._drift_data(time, energy, atoms)
     assert data["drift"].shape == (11, 4)
     assert np.all(data["drift"][0] == 0)
     expected = (energy[:, 2] - energy[0, 2]) / 32 * 1000.0
@@ -379,7 +475,7 @@ def test_energy_drift_is_per_atom_from_the_start_in_mev():
 
 
 def test_energy_drift_draws_one_thin_line_per_crystal():
-    figure = agent03.build_energy_drift_figure(*_drift_inputs())
+    figure = vis03._build_energy_drift_figure(*_drift_inputs())
     axis = figure.axes[0]
     thin = [ln for ln in axis.lines if ln.get_linewidth() < 1.0 and len(ln.get_xdata()) == 11]
     assert len(thin) == 4  # one line per crystal (the zero line has two points)
@@ -388,31 +484,31 @@ def test_energy_drift_draws_one_thin_line_per_crystal():
 
 
 def test_energy_drift_axis_has_a_floor_and_grows_with_the_data():
-    small = agent03.build_energy_drift_figure(*_drift_inputs(scale=1e-6)).axes[0].get_ylim()
-    assert small == (-agent03.DRIFT_AXIS_FLOOR_MEV, agent03.DRIFT_AXIS_FLOOR_MEV)
+    small = vis03._build_energy_drift_figure(*_drift_inputs(scale=1e-6)).axes[0].get_ylim()
+    assert small == (-vis03.DRIFT_AXIS_FLOOR_MEV, vis03.DRIFT_AXIS_FLOOR_MEV)
     big_time, big_energy, atoms = _drift_inputs(scale=5.0)
-    drift = np.abs(agent03.drift_data(big_time, big_energy, atoms)["drift"]).max()
-    assert drift > agent03.DRIFT_AXIS_FLOOR_MEV
-    low, high = agent03.build_energy_drift_figure(big_time, big_energy, atoms).axes[0].get_ylim()
+    drift = np.abs(vis03._drift_data(big_time, big_energy, atoms)["drift"]).max()
+    assert drift > vis03.DRIFT_AXIS_FLOOR_MEV
+    low, high = vis03._build_energy_drift_figure(big_time, big_energy, atoms).axes[0].get_ylim()
     assert high == pytest.approx(drift * 1.15) and low == -high
 
 
 def test_energy_drift_rejects_a_wrong_shape():
     time, energy, atoms = _drift_inputs()
     with pytest.raises(ValueError, match="shape"):
-        agent03.build_energy_drift_figure(time, energy[:, :3], atoms)
+        vis03._build_energy_drift_figure(time, energy[:, :3], atoms)
 
 
 @pytest.mark.parametrize(
     "call",
     [
-        lambda: agent03.show_crystal_grid(SimpleNamespace(num_graphs=8), FORCE_START),
-        lambda: agent03.plot_force_histograms(FORCE_START, FORCE_RELAXED, 0.05),
-        lambda: agent03.plot_batch_speedup(2.0, [10.0, 20.0, 30.0], 8),
-        lambda: agent03.plot_start_temperature(np.full(8, 300.0)),
-        lambda: agent03.plot_energy_drift(*_drift_inputs()),
-        lambda: agent03.plot_timestep_scan(*_scan_inputs()),
-        lambda: agent03.plot_temperature_ladder(*_ladder_inputs()),
+        lambda: agent03.visualize_crystal_forces(SimpleNamespace(num_graphs=8), FORCE_START),
+        lambda: agent03.visualize_relaxed_forces(FORCE_START, FORCE_RELAXED, 0.05),
+        lambda: agent03.visualize_batch_speedup(2.0, [10.0, 20.0, 30.0], 8),
+        lambda: agent03.visualize_start_temperature(np.full(8, 300.0)),
+        lambda: agent03.visualize_energy_drift(*_drift_inputs()),
+        lambda: parked03.visualize_timestep_scan(*_scan_inputs()),
+        lambda: agent03.visualize_temperature_ladder(*_ladder_inputs()),
     ],
 )
 def test_public_plotters_show_one_picture_with_alt_text(call, shown):
@@ -425,9 +521,9 @@ def test_public_plotters_show_one_picture_with_alt_text(call, shown):
 
 
 def test_figures_use_the_course_font_and_size():
-    figure = agent03.build_start_temperature_figure(np.full(8, 300.0))
+    figure = vis03._build_start_temperature_figure(np.full(8, 300.0))
     assert tuple(figure.get_size_inches()) == (9.2, 4.0)
-    with agent03._course_style():  # the family is resolved when the figure is drawn
+    with vis03._course_style():  # the family is resolved when the figure is drawn
         assert figure.axes[0].xaxis.label.get_fontname() == "Open Sans"
         assert figure.axes[0].yaxis.label.get_fontname() == "Open Sans"
 
@@ -455,7 +551,7 @@ ROLES = {"cueq": "GPU kernels for the tensor products", "compile": "torch.compil
 
 
 def test_speed_table_rows_show_four_cases_and_both_times():
-    headers, rows = agent03.speed_table_rows(_proposal_table())
+    headers, rows = vis03._speed_table_rows(_proposal_table())
     assert headers == ["cuEquivariance", "Compile", "First call [s]", "Repeat [s]"]
     assert rows[0] == ["off", "off", "16.6", "16.3"]
     assert rows[3] == ["on", "on", "2.3", "1.3"]
@@ -464,25 +560,25 @@ def test_speed_table_rows_show_four_cases_and_both_times():
 def test_speed_table_view_names_missing_columns():
     table = _proposal_table().drop(columns=["repeat_s"])
     with pytest.raises(ValueError, match="missing repeat_s"):
-        agent03.speed_table_rows(table)
+        vis03._speed_table_rows(table)
 
 
 def test_speed_table_view_keeps_extra_columns_out():
     table = _proposal_table(note=["", "", "", "x"], speedup=[1.0, 9.0, 1.1, 12.5])
-    headers, rows = agent03.speed_table_rows(table)
+    headers, rows = vis03._speed_table_rows(table)
     assert len(headers) == 4 and all(len(r) == 4 for r in rows)
 
 
 def test_show_speed_table_shows_roles_and_escapes_text(shown):
     roles = {"cueq": "GPU kernels <fast>", "compile": "torch.compile & more"}
-    agent03.show_speed_table(_proposal_table(), roles)
+    agent03.visualize_speed_table(_proposal_table(), roles)
     html = shown[0].data
     assert "GPU kernels &lt;fast&gt;" in html and "torch.compile &amp; more" in html
     assert html.count("<table>") == 2 and "<th style='text-align:left'>Role</th>" in html
 
 
 def test_roles_keys_are_matched_without_case():
-    html = agent03.speed_table_html(_proposal_table(), {"CUEQ": "a", "Compile": "b"})
+    html = vis03._speed_table_html(_proposal_table(), {"CUEQ": "a", "Compile": "b"})
     assert html.count("<td style='text-align:left'>cuEquivariance</td>") == 1
     assert "<td style='text-align:left'>Compile</td>" in html
 
@@ -801,7 +897,7 @@ def _scan_lines(axis):
 
 def test_timestep_scan_draws_one_line_per_timestep_against_time():
     dt, step, energy = _scan_inputs()
-    figure = agent03.build_timestep_scan_figure(dt, step, energy)
+    figure = parked03._build_timestep_scan_figure(dt, step, energy)
     axis = figure.axes[0]
     lines = _scan_lines(axis)
     assert len(lines) == 4
@@ -815,7 +911,7 @@ def test_timestep_scan_draws_one_line_per_timestep_against_time():
 
 def test_timestep_scan_change_is_in_mev_from_the_first_row():
     dt, step, energy = _scan_inputs()
-    data = agent03.timestep_scan_data(dt, step, energy)
+    data = parked03._timestep_scan_data(dt, step, energy)
     assert data["change"][0] == pytest.approx(0.0)
     assert data["change"][-1, 0] == pytest.approx((energy[-1, 0] - energy[0, 0]) * 1000.0)
 
@@ -823,7 +919,7 @@ def test_timestep_scan_change_is_in_mev_from_the_first_row():
 def test_timestep_scan_marks_a_copy_that_blew_up():
     dt, step, energy = _scan_inputs()
     energy[6:, 3] = np.nan
-    figure = agent03.build_timestep_scan_figure(dt, step, energy)
+    figure = parked03._build_timestep_scan_figure(dt, step, energy)
     axis = figure.axes[0]
     assert len(axis.collections) == 1  # one cross, on the copy that blew up
     longest = max(len(ln.get_xdata()) for ln in _scan_lines(axis))
@@ -834,9 +930,9 @@ def test_timestep_scan_marks_a_copy_that_blew_up():
 def test_timestep_scan_takes_tensors_and_rejects_a_wrong_shape():
     torch = pytest.importorskip("torch")
     dt, step, energy = _scan_inputs()
-    agent03.build_timestep_scan_figure(torch.tensor(dt), torch.tensor(step), torch.tensor(energy))
+    parked03._build_timestep_scan_figure(torch.tensor(dt), torch.tensor(step), torch.tensor(energy))
     with pytest.raises(ValueError, match="shape"):
-        agent03.build_timestep_scan_figure(dt, step, energy[:, :3])
+        parked03._build_timestep_scan_figure(dt, step, energy[:, :3])
 
 
 def test_timestep_scan_alt_text_is_a_marked_placeholder():
@@ -1085,9 +1181,9 @@ def test_blown_up_rows_use_size_as_well_as_finiteness():
     energy[2:, 1] = np.nan       # not finite
     energy[:, 2] = 0.002         # a stable copy
     energy[4, 3] = 10.5          # leaves the 10 eV limit at the last row
-    rows = agent03.scan_blowup_rows(energy - energy[0], agent03.SCAN_BLOWUP_EV_PER_COPY)
+    rows = vis03._scan_blowup_rows(energy - energy[0], vis03.SCAN_BLOWUP_EV_PER_COPY)
     assert list(rows) == [3, 2, 5, 4]
-    assert list(agent03.scan_blowup_rows(energy - energy[0], np.array([1.0, 1.0, 1.0, 20.0]))) == [3, 2, 5, 5]
+    assert list(vis03._scan_blowup_rows(energy - energy[0], np.array([1.0, 1.0, 1.0, 20.0]))) == [3, 2, 5, 5]
 
 
 def test_check_fails_when_every_copy_blows_up_even_if_finite(torch_nvalchemi):
@@ -1183,7 +1279,7 @@ def test_plot_caps_a_finite_blow_up_and_marks_it():
     dt, step, energy = _scan_inputs()
     energy[6:, 3] = -100.0 + 1e8   # finite, huge: would stretch the axis to 1e11 meV
     energy[3:, 2] = -100.0 + 50.0  # over the 10 eV limit from row 3
-    figure = agent03.build_timestep_scan_figure(dt, step, energy)
+    figure = parked03._build_timestep_scan_figure(dt, step, energy)
     axis = figure.axes[0]
     assert sorted(len(ln.get_xdata()) for ln in _scan_lines(axis)) == [3, 6, 11, 11]
     assert len(axis.collections) == 2  # one cross for each blown-up copy
@@ -1205,7 +1301,7 @@ KB = 8.617e-5  # eV/K
 
 
 def test_ladder_default_crystal_is_the_saved_copper_supercell():
-    atoms = agent03.load_ladder_crystal()
+    atoms = agent03.load_copper_crystal()
     assert len(atoms) == 64 and set(atoms.get_chemical_symbols()) == {"Cu"}
     assert atoms.pbc.all()
     assert atoms.cell.lengths() == pytest.approx([10.211] * 3, abs=1e-3)
@@ -1215,13 +1311,13 @@ def test_ladder_default_crystal_is_the_saved_copper_supercell():
 
     built = bulk("Cu", "fcc").repeat((4, 4, 4))
     assert np.abs(atoms.positions - built.positions).max() < 1e-6  # the file is what the README says
-    assert agent03.load_ladder_crystal() is not atoms
+    assert agent03.load_copper_crystal() is not atoms
 
 
 def test_ladder_contract():
     spec = agent03_check.STEPS["temperature_ladder"]
     assert spec.file == "temperature_ladder.py" and spec.after == ["relax_build"]
-    assert list(spec.names) == ["time_fs", "replica_temperature", "replica_energy"]
+    assert list(spec.names) == ["ladder_time_fs", "replica_temperature", "replica_energy"]
     time, temps, energy = (spec.names[n] for n in spec.names)
     assert time.shape == ("n_saved",) and time.unit == "fs" and time.increasing
     assert temps.shape == ("n_temperatures",) and temps.unit == "K" and temps.positive
@@ -1240,11 +1336,11 @@ def test_setup_cell_names_the_ladder_setting_and_reads_the_overrides(monkeypatch
 
 def test_ladder_view_is_energy_above_the_first_row_in_mev_per_atom():
     time, temps, energy = _ladder_inputs()
-    data = agent03.ladder_data(time, temps, energy)
+    data = vis03._ladder_data(time, temps, energy)
     assert data["above"][0] == pytest.approx(0.0)
     assert data["above"][-1, 2] == pytest.approx((energy[-1, 2] - energy[0, 2]) * 1000.0)
     assert data["notes"] == [] and list(data["blown"]) == [31] * 6
-    figure = agent03.build_temperature_ladder_figure(time, temps, energy)
+    figure = vis03._build_temperature_ladder_figure(time, temps, energy)
     axis = figure.axes[0]
     lines = _scan_lines(axis)
     assert len(lines) == 6  # one line for each temperature
@@ -1262,38 +1358,40 @@ def test_ladder_view_is_energy_above_the_first_row_in_mev_per_atom():
 def test_ladder_view_takes_tensors_and_rejects_a_wrong_shape():
     torch = pytest.importorskip("torch")
     time, temps, energy = _ladder_inputs()
-    agent03.build_temperature_ladder_figure(torch.tensor(time), torch.tensor(temps), torch.tensor(energy))
+    vis03._build_temperature_ladder_figure(torch.tensor(time), torch.tensor(temps), torch.tensor(energy))
     with pytest.raises(ValueError, match=r"shape \(n_saved, n_temperatures\) = \(31, 6\); found \(31, 5\)"):
-        agent03.build_temperature_ladder_figure(time, temps, energy[:, :5])
+        vis03._build_temperature_ladder_figure(time, temps, energy[:, :5])
 
 
 def test_ladder_view_notes_an_out_of_order_pair_and_still_draws(capsys, shown):
     time, temps, energy = _ladder_inputs()
     energy[:, [1, 2]] = energy[:, [2, 1]]  # the 840 K column now holds the 1380 K energies
-    notes = agent03.ladder_data(time, temps, energy)["notes"]
+    notes = vis03._ladder_data(time, temps, energy)["notes"]
     assert notes == [
         "unexpected: over the last third of the run, the copy at 1380 K sits below the copy at "
         "840 K (108 against 177 meV per atom)"
     ]
-    agent03.plot_temperature_ladder(time, temps, energy)
-    assert len(shown) == 1 and capsys.readouterr().out.strip() == notes[0]
+    agent03.visualize_temperature_ladder(time, temps, energy)
+    out = capsys.readouterr().out.splitlines()
+    assert len(shown) == 1 and out[-1] == notes[0]
+    assert out[0].startswith("energy per atom above the start [meV/atom] at 300 fs and at 600 fs: 300 K ")
 
 
 def test_ladder_order_is_judged_on_the_last_third_only():
     time, temps, energy = _ladder_inputs()
     early = energy.copy()
     early[1:15, [0, 5]] = early[1:15, [5, 0]]  # out of order early in the run only
-    assert agent03.ladder_data(time, temps, early)["notes"] == []
+    assert vis03._ladder_data(time, temps, early)["notes"] == []
 
 
 def test_ladder_marks_a_copy_that_blew_up_and_judges_the_rest():
     time, temps, energy = _ladder_inputs()
     energy[10:, 5] = np.nan       # not finite
     energy[20:, 4] = -5.4 + 1e5   # finite and far off
-    data = agent03.ladder_data(time, temps, energy)
+    data = vis03._ladder_data(time, temps, energy)
     assert list(data["blown"]) == [31, 31, 31, 31, 20, 10]
     assert data["notes"] == []  # the order is judged over the copies that survive
-    figure = agent03.build_temperature_ladder_figure(time, temps, energy)
+    figure = vis03._build_temperature_ladder_figure(time, temps, energy)
     axis = figure.axes[0]
     assert len(axis.collections) == 2  # one cross for each blown-up copy
     assert sorted(len(ln.get_xdata()) for ln in _scan_lines(axis)) == [10, 20, 31, 31, 31, 31]
@@ -1302,16 +1400,16 @@ def test_ladder_marks_a_copy_that_blew_up_and_judges_the_rest():
 
 def test_ladder_blowup_limit_keeps_the_hottest_intact_copies():
     # Intact copies in an earlier trial sat 3.5 and 4.7 eV per atom above the relaxed crystal.
-    assert agent03.LADDER["blowup_ev_per_atom"] > 4.7 * 2
+    assert vis03.LADDER["blowup_ev_per_atom"] > 4.7 * 2
     time, temps, energy = _ladder_inputs()
     energy[5:, 5] = -5.4 + 4.7
-    assert list(agent03.ladder_data(time, temps, energy)["blown"]) == [31] * 6
+    assert list(vis03._ladder_data(time, temps, energy)["blown"]) == [31] * 6
 
 
 def test_ladder_notes_when_every_copy_blew_up():
     time, temps, energy = _ladder_inputs()
     energy[3:, :] = np.inf
-    assert agent03.ladder_data(time, temps, energy)["notes"] == [
+    assert vis03._ladder_data(time, temps, energy)["notes"] == [
         "unexpected: every copy blew up, so the order of the energies cannot be judged"
     ]
 
@@ -1319,12 +1417,12 @@ def test_ladder_notes_when_every_copy_blew_up():
 def test_ladder_notes_whole_copy_energies():
     time, temps, energy = _ladder_inputs()
     whole = energy * 64
-    notes = agent03.ladder_data(time, temps, whole)["notes"]
+    notes = vis03._ladder_data(time, temps, whole)["notes"]
     assert notes == [
         "replica_energy should be in eV per atom; its first row is about -345.6 eV, the size of the "
         "energy of a whole copy; divide each copy's energy by its number of atoms"
     ]
-    known = agent03.ladder_data(time, temps, whole, n_atoms=64)
+    known = vis03._ladder_data(time, temps, whole, n_atoms=64)
     assert known["notes"][0].startswith("replica_energy should be in eV per atom") and " of 64 atoms" in known["notes"][0]
     assert known["above"][-1, 2] == pytest.approx((energy[-1, 2] - energy[0, 2]) * 1000.0)
 
@@ -1333,12 +1431,12 @@ def test_ladder_notes_a_start_that_is_not_the_relaxed_crystal():
     time, temps, energy = _ladder_inputs()
     cooled = energy.copy()
     cooled[1:, 0] -= 0.02  # the coldest copy drops 20 meV per atom below the first row
-    assert agent03.ladder_data(time, temps, cooled)["notes"] == [
+    assert vis03._ladder_data(time, temps, cooled)["notes"] == [
         "unexpected: the energy of 1 of 6 copies falls below the first row, so the copies did not "
         "start from a relaxed crystal; the zero of the plot is the first row"
     ]
     late = energy[3:]  # the first saved row is already warm and differs between the copies
-    notes = agent03.ladder_data(time[3:], temps, late)["notes"]
+    notes = vis03._ladder_data(time[3:], temps, late)["notes"]
     assert len(notes) == 1 and notes[0].startswith(
         "unexpected: the first row of replica_energy differs between the copies by "
     )
@@ -1366,7 +1464,7 @@ def _ladder_ns_ctx(torch, temps=(300.0, 1000.0, 3000.0), atoms=None, engine_k=No
     state |= _thermostat(torch, list(temps) if engine_k is None else engine_k, k)
     state |= extra or {}
     time, t, energy = _ladder_inputs(n_saved=13, temps=temps)
-    ns = {"time_fs": torch.tensor(time), "replica_temperature": torch.tensor(t), "replica_energy": torch.tensor(energy)}
+    ns = {"ladder_time_fs": torch.tensor(time), "replica_temperature": torch.tensor(t), "replica_energy": torch.tensor(energy)}
     ctx = {"notes": [], "run_watch": SimpleNamespace(runs=[(SimpleNamespace(), state)])}
     return ns, ctx, state
 
@@ -1509,7 +1607,7 @@ def test_ladder_accepts_another_route_and_compares_kinetic_temperatures(torch_nv
 
 def test_ladder_name_checks_use_n_temperatures(torch_nvalchemi):
     torch = torch_nvalchemi
-    ns = {"n_crystals": 4, "n_temperatures": 6, "time_fs": torch.arange(5.0)}
+    ns = {"n_crystals": 4, "n_temperatures": 6, "ladder_time_fs": torch.arange(5.0)}
     syms = agent03_check._symbols(ns, "temperature_ladder")
     assert syms == {"n_structures": 4, "n_temperatures": 6, "n_saved": 5}
     spec = agent03_check.STEPS["temperature_ladder"].names["replica_temperature"]
@@ -1523,7 +1621,7 @@ def test_ladder_name_checks_use_n_temperatures(torch_nvalchemi):
 def test_ladder_text_never_speaks_of_melting():
     words = " ".join(str(v) for v in agent03.MESSAGES.values()) + " " + " ".join(
         str(v) for v in agent03.LABELS["temperature_ladder"].values()
-    ) + (agent03.plot_temperature_ladder.__doc__ or "") + (agent03.load_ladder_crystal.__doc__ or "")
+    ) + (agent03.visualize_temperature_ladder.__doc__ or "") + (agent03.load_copper_crystal.__doc__ or "")
     assert "melt" not in words.lower() and "liquid" not in words.lower()
 
 
@@ -1613,8 +1711,10 @@ def test_speed_both_slower_than_neither_is_a_note_and_the_view_prints_it(capsys,
         "unexpected: with cuEquivariance and compile both on, a repeat took 1.5 s, longer than the "
         "1 s with both off"
     ]
-    agent03.show_speed_table(slow, ROLES)
-    assert capsys.readouterr().out.strip() == notes[0]
+    agent03.visualize_speed_table(slow, ROLES)
+    out = capsys.readouterr().out.splitlines()
+    assert out[-1] == notes[0]
+    assert out[0].startswith("speed_table [s], first call and repeat: cuEquivariance ")
 
 
 def test_speed_notes_a_case_no_model_was_called_with():
@@ -1636,14 +1736,18 @@ def test_speed_notes_a_case_no_model_was_called_with():
 
 
 def test_force_histograms_print_the_reading_after_the_run(capsys, shown):
-    agent03.plot_force_histograms(FORCE_START, FORCE_RELAXED, 0.05)
-    assert capsys.readouterr().out.strip() == (
-        "The largest force of every relaxed crystal is below the threshold (dashed line)."
+    agent03.visualize_relaxed_forces(FORCE_START, FORCE_RELAXED, 0.05)
+    out = capsys.readouterr().out.splitlines()
+    assert out[1] == "The largest force of every relaxed crystal is below the threshold (dashed line)."
+    n = len(FORCE_RELAXED)
+    assert out[0] == (
+        f"{n} of {n} crystals at or below force_threshold (0.05 eV/Å); largest force at the start "
+        f"{max(FORCE_START):.4g} eV/Å, after the relaxation {max(FORCE_RELAXED):.4g} eV/Å"
     )
     relaxed = np.array(FORCE_RELAXED, dtype=float).copy()
     relaxed[:2] = 0.2
-    agent03.plot_force_histograms(FORCE_START, relaxed, 0.05)
-    assert capsys.readouterr().out.strip() == "unexpected: 2 relaxed crystals are above the threshold"
+    agent03.visualize_relaxed_forces(FORCE_START, relaxed, 0.05)
+    assert capsys.readouterr().out.splitlines()[-1] == "unexpected: 2 relaxed crystals are above the threshold"
     assert len(shown) == 2
 
 
@@ -1654,17 +1758,17 @@ def test_one_by_one_timing_notes_crystals_that_are_not_of_average_size(torch_nva
     def notes(sizes):
         runs = [(None, agent03_check._start_state(crystal_batch))]  # the batched run
         runs += [(None, agent03_check._start_state(_batch((n,)))) for n in sizes]
-        ns = {"crystal_batch": crystal_batch, "single_seconds": torch.tensor([1.0, 2.0, 3.0])}
+        ns = {"crystal_batch": crystal_batch, "single_seconds": torch.tensor([1.0, 2.0])}
         return agent03_check._single_sizes_notes(ns, SimpleNamespace(runs=runs))
 
-    assert notes([120, 8, 40, 40, 40]) == []  # warm-up runs first; the last three are the timed ones
-    assert notes([32, 40, 48]) == []
-    assert notes([120, 120, 120]) == [
-        "unexpected: the crystals timed one by one hold 120, 120, 120 atoms, while the batch averages "
+    assert notes([120, 8, 40, 40]) == []  # warm-up runs first; the last two are the timed ones
+    assert notes([32, 48]) == []
+    assert notes([120, 120]) == [
+        "unexpected: the crystals timed one by one hold 120, 120 atoms, while the batch averages "
         "40 atoms per crystal; the projected one-by-one time depends on that choice"
     ]
-    assert notes([8, 8, 16])[0].startswith("unexpected: the crystals timed one by one hold 8, 8, 16 atoms")
-    assert notes([40, 40]) == []  # fewer one-crystal runs than timings: silent
+    assert notes([8, 16])[0].startswith("unexpected: the crystals timed one by one hold 8, 16 atoms")
+    assert notes([40]) == []  # fewer one-crystal runs than timings: silent
     assert agent03_check.STEPS["relax_run"].watch_runs
 
 
@@ -1686,19 +1790,19 @@ def test_rows_that_repeat_after_the_first_fail_the_ladder_and_the_md_run():
 
 def test_ladder_view_prints_no_order_note_for_equal_lines():
     time, temps, _ = _ladder_inputs(n_saved=10, temps=(100.0, 3000.0))
-    assert agent03.ladder_data(time, temps, np.full((10, 2), -4.0979))["notes"] == []
+    assert vis03._ladder_data(time, temps, np.full((10, 2), -4.0979))["notes"] == []
 
 
 def test_ladder_time_axis_is_a_note(torch_nvalchemi):
     # Two validation trials (26 Nov 2026) labelled the saved rows one save off; the ladder notes it.
     energy = np.zeros((4, 2))
     ctx = {"dyn_watch": _watch([2.0, 42.0, 82.0], dt=2.0)}  # rows after 1, 21, 41 steps of 2 fs, plus time 0
-    on_time = {"time_fs": np.array([0.0, 2.0, 42.0, 82.0]), "replica_energy": energy}
+    on_time = {"ladder_time_fs": np.array([0.0, 2.0, 42.0, 82.0]), "replica_energy": energy}
     assert agent03_check._ladder_time_axis_notes(on_time, ctx) == []
-    off = {"time_fs": np.array([0.0, 40.0, 80.0, 120.0]), "replica_energy": energy}
+    off = {"ladder_time_fs": np.array([0.0, 40.0, 80.0, 120.0]), "replica_energy": energy}
     assert agent03_check._ladder_time_axis_notes(off, ctx) == [
-        "unexpected: time_fs should give the time of each saved energy row; the last row was "
-        "recorded at 82 fs but time_fs says 120 fs"
+        "unexpected: ladder_time_fs should give the time of each saved energy row; the last row "
+        "was recorded at 82 fs but ladder_time_fs says 120 fs"
     ]
     assert agent03_check._ladder_time_axis_notes(off, {}) == []  # no watch: silent
 
@@ -1802,3 +1906,25 @@ def test_configure_tutorial_imports_mace_inside_the_course_guard():
     assert "wrapped True" in result.stdout
     assert "torch.jit.script" not in result.stderr
     assert "another notice" in result.stderr
+
+
+def test_views_print_the_quantities_the_analysis_asks_for(capsys, shown):
+    """SPEC 1, "How the agent reads the run": each view prints one plain line under its figure."""
+
+    agent03.visualize_crystal_forces(SimpleNamespace(num_graphs=3), [0.5, 2.0, 10.0])
+    assert capsys.readouterr().out == (
+        "start_max_force of 3 crystals: smallest 0.5, median 2, largest 10 eV/Å\n"
+    )
+    agent03.visualize_batch_speedup(2.0, [0.5, 0.7], 200)
+    assert capsys.readouterr().out == (
+        "batched 2 s; one by one 120 s, projected from 2 crystals to 200; the batch is 60.0 times faster\n"
+    )
+    agent03.visualize_start_temperature([290.0, 310.0])
+    assert capsys.readouterr().out == (
+        "start_temperature of 2 crystals: mean 300.0 K, standard deviation 10 K, from 290.0 to 310.0 K\n"
+    )
+    energy = np.array([[0.0, 0.0], [0.008, -0.004], [0.004, 0.0]])  # eV, two crystals
+    agent03.visualize_energy_drift([0.0, 1.0, 2.0], energy, SimpleNamespace(num_nodes_per_graph=np.array([8, 4])))
+    assert capsys.readouterr().out == (
+        "largest change in total energy per atom of each crystal over 2 fs: median 1, largest 1 meV/atom\n"
+    )

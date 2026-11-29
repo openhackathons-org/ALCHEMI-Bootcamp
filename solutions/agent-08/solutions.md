@@ -18,9 +18,7 @@ python -m helpers.agent08 check paths      # then neb, saddle
 
 `model` is AIMNet2 with its Coulomb term. `saddle.py` takes the Hessian from Toolkit's own
 `model.compute_hessian`. The check recounts the imaginary modes of every image from the
-model's projected Hessian. Results with the notebook's model (CPU): barriers 5.57, 1.73,
-51.88 and 4.58 kcal/mol, stops at steps 74, 97, 248 and 94; one imaginary
-mode at each top (image 3), -1003, -244, -2008 and -1264 cm^-1.
+model's projected Hessian. Results with the notebook's model (GPU, final run of 29 Nov): barriers 5.57, 8.92 and 4.58 kcal/mol, stops at steps 75, 142 and 95; one imaginary mode at each top (image 3), -1003, -109 and -1264 cm^-1.
 
 `prompts.md` holds the default prompt of each step, the typical learner prompt
 that was trialled.

@@ -20,7 +20,9 @@ import numpy as np
 
 __all__ = [
     "LABELS",
-    "SESSION_TEXT",
+    "LESSON_LINES",
+    "LOSS_LINE",
+    "STORE_LINE",
     "build_force_figure",
     "build_loss_figure",
     "build_parity_figure",
@@ -41,14 +43,10 @@ DISPLAY_PX = 920
 # Colours of the course figure style: green main result, grey baseline, ink reference.
 GREEN, GREY, INK = "#76B900", "#6F6F6F", "#1A1A1A"
 
-SESSION_TEXT = (
-    "Give these to your agent when you start the session:\n"
-    "  notebook    {notebook}\n"
-    "  helpers     from helpers import agent09 as helpers\n"
-    "  work in     notebooks/agent09_work/\n"
-    "  check with  python -m helpers.agent09 check <step>\n"
-    "  each file   runs in a notebook cell (%load), after the earlier files\n"
-    "  always      run the check from notebooks/ after you write a file, and fix\n              what it reports; <step> is the file name without .py"
+LESSON_LINES = (
+    "notebook    {notebook}\n"
+    "helpers     from helpers import agent09 as helpers\n"
+    "work in     notebooks/agent09_work/"
 )
 
 # The frame types of the held-out density, in the order of the tables.
@@ -148,6 +146,20 @@ STUDENT_DFT_UNEXPECTED = (
     "Unexpected: against DFT the student's force error is {fs:.3f} eV/Å, above the published model's {fp:.3f}; "
     "its energy error is {es:.1f} meV/atom."
 )
+LOSS_LINE = (
+    "First logged loss {first:.3g} (step {first_step:.0f}), {middle:.3g} at step {middle_step:.0f}, "
+    "last logged loss {last:.3g} (step {last_step:.0f})."
+)
+# the middle point of the loss line: the logged step nearest step 200 in a run longer than 400 steps,
+# otherwise the middle logged step
+LOSS_MIDDLE_STEP, LOSS_MIDDLE_MIN_RUN = 200, 400
+STORE_LINE = "{structures} structures, {atoms} atoms. Saved fields: {fields}."
+STABILITY_PER_DENSITY = " Still liquid per density: {rows}."
+STRUCTURE_PEAKS = " Highest peak, teacher and student: {rows}."
+STUDENT_DFT_OUTSIDE = (
+    "Unexpected: against DFT the student's force error is {fs:.3f} eV/Å, the fine-tuned model's {ff:.3f} and the "
+    "published model's {fp:.3f}; its energy error is {es:.1f} meV/atom."
+)
 STUDENT_CLOSE = (
     "On its own frames the student's forces differ from the teacher's by {error:.2f} eV/Å on average, {share:.0f}% "
     "of the teacher's mean force; its energies differ by {energy:.0f} meV/atom (root mean square)."
@@ -184,9 +196,10 @@ SPEED_UNEXPECTED = (
     "Unexpected: on the same {copies} cells the student runs {student:.2f} MD steps per second, the teacher "
     "{teacher:.2f}."
 )
-# How show_speed timed it: on a GPU three runs of 50 steps per model, on a CPU one run of 3 steps.
+# How visualize_speed timed it: on a GPU three runs of 50 steps per model, on a CPU one run of 3 steps.
 SPEED_RUNS = " Timed after one warm-up: the median of {runs} runs of {steps} steps per model."
 SPEED_RUN_ONE = " Timed after one warm-up: one run of {steps} steps per model."
+SPEED_WEIGHTS = " The student has {student:,} weights, the teacher {teacher:,}."
 
 
 # ---------------------------------------------------------------------------
@@ -238,8 +251,12 @@ def _student_errors_line(total: dict) -> str:
     """The student against DFT on all frames, set beside the published and the fine-tuned model."""
 
     student, finetuned, published = total["student"], total.get("finetuned"), total["published"]
-    good = student["force"] <= published["force"]
-    template = STUDENT_DFT if good and finetuned is not None else STUDENT_DFT_UNEXPECTED
+    if finetuned is None:
+        template = STUDENT_DFT_UNEXPECTED
+    else:
+        # both bounds, on the numbers as the table shows them (0.001 eV/Å)
+        fs, ff, fp = (round(m["force"], 3) for m in (student, finetuned, published))
+        template = STUDENT_DFT if ff <= fs <= fp else STUDENT_DFT_OUTSIDE
     return template.format(
         fs=student["force"], ff=(finetuned or published)["force"], fp=published["force"], es=student["energy"]
     )
@@ -264,8 +281,14 @@ def stability_line(verdict: dict) -> str:
         return STABILITY_SHORT.format(steps=verdict["steps"], least=verdict["least_steps"], divergence=divergence)
     done, total = verdict["n_liquid"], verdict["copies"]
     if done == total and verdict["first_divergence_step"] is None:
-        return STABILITY_ALL.format(done=done, total=total)
-    return STABILITY_SOME.format(done=done, total=total, why="; ".join(verdict["reasons"]))
+        text = STABILITY_ALL.format(done=done, total=total)
+    else:
+        text = STABILITY_SOME.format(done=done, total=total, why="; ".join(verdict["reasons"]))
+    rows = []
+    for density in sorted({r["density"] for r in verdict["rows"]}):
+        group = [r for r in verdict["rows"] if r["density"] == density]
+        rows.append(f"{density:g} g/cm³ {sum(r['liquid'] for r in group)} of {len(group)}")
+    return text + STABILITY_PER_DENSITY.format(rows="; ".join(rows))
 
 
 def structure_line(verdict: dict) -> str:
@@ -276,8 +299,12 @@ def structure_line(verdict: dict) -> str:
             student=verdict["student_frames"], teacher=verdict["teacher_frames"], least=verdict["least_frames"]
         )
     if verdict["follows"]:
-        return STRUCTURE_FOLLOWS.format(js=verdict["js"], bound=verdict["bound"], tol=verdict["peak_tolerance"])
-    return STRUCTURE_UNEXPECTED.format(why="; ".join(verdict["reasons"]))
+        text = STRUCTURE_FOLLOWS.format(js=verdict["js"], bound=verdict["bound"], tol=verdict["peak_tolerance"])
+    else:
+        text = STRUCTURE_UNEXPECTED.format(why="; ".join(verdict["reasons"]))
+    names = {"total": LABELS["structure"]["total"].lower(), **LABELS["structure"]["pairs"]}
+    peaks = "; ".join(f"{names[n]} {t:.2f} and {s:.2f} Å" for n, _, t, s in verdict["rows"])
+    return text + STRUCTURE_PEAKS.format(rows=peaks)
 
 
 def speed_line(result: dict) -> str:
@@ -291,6 +318,8 @@ def speed_line(result: dict) -> str:
     runs = len(result.get("teacher_runs_s") or ())
     if runs and "steps" in result:
         text += (SPEED_RUNS if runs > 1 else SPEED_RUN_ONE).format(runs=runs, steps=result["steps"])
+    if "student_weights" in result and "teacher_weights" in result:
+        text += SPEED_WEIGHTS.format(student=result["student_weights"], teacher=result["teacher_weights"])
     return text
 
 
@@ -383,7 +412,7 @@ def build_loss_figure(steps, losses):
     losses = np.asarray(losses, dtype=float).reshape(-1)
     if steps.size != losses.size or losses.size == 0:
         raise ValueError(
-            f"show_loss: the loss history should hold one loss per step; found {losses.size} "
+            f"visualize_loss: the loss history should hold one loss per step; found {losses.size} "
             f"losses and {steps.size} steps"
         )
     figure, axis = _new_figure(figsize=(9.2, 3.6))
@@ -411,7 +440,7 @@ def build_parity_figure(series):
         model = np.asarray(model, dtype=float).reshape(-1)
         if reference.size != model.size:
             raise ValueError(
-                f"show_errors: {model.size} model values against {reference.size} reference values; "
+                f"visualize_errors: {model.size} model values against {reference.size} reference values; "
                 "both should have one value per atom and direction"
             )
         finite = np.isfinite(reference) & np.isfinite(model)
@@ -428,7 +457,6 @@ def build_parity_figure(series):
     axis.set_xlim(-top, top)
     axis.set_ylim(-top, top)
     axis.set_aspect("equal", adjustable="box")
-    axis.grid(True, axis="both")
     axis.set_xlabel(labels["xlabel"])
     axis.set_ylabel(labels["ylabel"])
     if len(cleaned) > 1:
@@ -446,7 +474,7 @@ def build_force_figure(teacher_force, student_force):
     student = np.asarray(student_force, dtype=float).reshape(-1)
     if teacher.size != student.size:
         raise ValueError(
-            f"show_student_vs_teacher: {student.size} student forces against {teacher.size} "
+            f"visualize_student_vs_teacher: {student.size} student forces against {teacher.size} "
             "teacher forces; both should have one value per atom and frame"
         )
     finite = np.isfinite(teacher) & np.isfinite(student)
@@ -459,9 +487,67 @@ def build_force_figure(teacher_force, student_force):
     axis.set_xlim(0, top)
     axis.set_ylim(0, top)
     axis.set_aspect("equal", adjustable="box")
-    axis.grid(True, axis="both")
     axis.set_xlabel(LABELS["student"]["xlabel"])
     axis.set_ylabel(LABELS["student"]["ylabel"])
+    return figure
+
+
+# Prototype (29 Nov): force-error histograms in place of the two parity plots; not used by the helpers yet.
+ERROR_HISTOGRAM_LABELS = {"xlabel": "Force error [eV/Å]", "ylabel": "Count"}
+# the x axis spans the bulk of the errors: this share of all components lies inside it
+ERROR_HISTOGRAM_BULK, ERROR_HISTOGRAM_BINS = 0.995, 80
+
+
+def _error_bins(errors_list):
+    """Shared bins, symmetric about zero, wide enough for the bulk of every series."""
+
+    joined = np.concatenate([np.abs(e) for e in errors_list]) if errors_list else np.ones(1)
+    edge = float(np.quantile(joined, ERROR_HISTOGRAM_BULK)) if joined.size else 1.0
+    edge = edge if edge > 0 else 1.0
+    return np.linspace(-edge, edge, ERROR_HISTOGRAM_BINS + 1)
+
+
+@_in_course_style
+def build_error_histogram_figure(series):
+    """One histogram of the force error (model minus DFT, per component, eV/Å), one step outline per model.
+
+    ``series`` is a list of ``(name, reference, model)`` as for ``build_parity_figure``; the first
+    outline is grey (the published model), the second green (the fine-tuned model).
+    """
+
+    errors = []
+    for name, reference, model in series:
+        reference = np.asarray(reference, dtype=float).reshape(-1)
+        model = np.asarray(model, dtype=float).reshape(-1)
+        finite = np.isfinite(reference) & np.isfinite(model)
+        errors.append((name, model[finite] - reference[finite]))
+    bins = _error_bins([e for _, e in errors])
+    figure, axis = _new_figure(figsize=(9.2, 4.6))
+    for index, (name, error) in enumerate(errors):
+        axis.hist(error, bins=bins, histtype="step", color=GREY if index == 0 else GREEN, label=name)
+    axis.set_xlim(bins[0], bins[-1])
+    axis.set_xlabel(ERROR_HISTOGRAM_LABELS["xlabel"])
+    axis.set_ylabel(ERROR_HISTOGRAM_LABELS["ylabel"])
+    if len(errors) > 1:
+        handles, names = axis.get_legend_handles_labels()
+        figure.legend(handles, names, loc="outside upper center", ncol=len(names))
+    return figure
+
+
+@_in_course_style
+def build_student_error_histogram_figure(student_forces, teacher_forces):
+    """One histogram of the student's force error against the teacher (per component, eV/Å), in green."""
+
+    student = np.asarray(student_forces, dtype=float).reshape(-1)
+    teacher = np.asarray(teacher_forces, dtype=float).reshape(-1)
+    finite = np.isfinite(student) & np.isfinite(teacher)
+    error = student[finite] - teacher[finite]
+    bins = _error_bins([error])
+    figure, axis = _new_figure(figsize=(9.2, 4.6))
+    axis.hist(error, bins=bins, histtype="step", color=GREEN)
+    axis.set_xlim(bins[0], bins[-1])
+    axis.set_xlabel(ERROR_HISTOGRAM_LABELS["xlabel"])
+    axis.set_ylabel(ERROR_HISTOGRAM_LABELS["ylabel"])
     return figure
 
 
@@ -475,7 +561,7 @@ def build_structure_figure(curves):
     labels = LABELS["structure"]
     count = len(curves)
     if count == 0:
-        raise ValueError("show_structure: no curves to draw")
+        raise ValueError("visualize_structure: no curves to draw")
     columns = 2 if count > 1 else 1
     rows = -(-count // columns)
     figure, axes = _new_figure(rows, columns, figsize=(9.2, 3.0 * rows), squeeze=False)
@@ -488,10 +574,10 @@ def build_structure_figure(curves):
         axis.set_ylim(bottom=0)
         axis.set_xlabel(labels["xlabel"])
         axis.set_ylabel(labels["ylabel"])
-        if index == 0:
-            axis.legend(loc="upper right", frameon=False)
     for index in range(count, rows * columns):
         axes[index // columns][index % columns].set_visible(False)
+    handles, names = axes[0][0].get_legend_handles_labels()
+    figure.legend(handles, names, loc="outside upper center", ncol=len(names))
     return figure
 
 
@@ -506,6 +592,5 @@ def build_speed_figure(teacher_rate, student_rate):
     axis.invert_yaxis()
     axis.bar_label(bars, labels=[f"{v:.3g}" for v in values], padding=6)
     axis.set_xlim(0, max(values) * 1.15 if max(values) > 0 else 1.0)
-    axis.grid(False)
     axis.set_xlabel(labels["xlabel"])
     return figure

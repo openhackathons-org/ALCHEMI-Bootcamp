@@ -28,9 +28,14 @@ sys.path.insert(0, str(_NOTEBOOK_DIR))
 
 import IPython.display as ipy_display
 from helpers import agent08, agent08_check, agent08_views
+from helpers.visualize import agent08 as visualize_module
 
 NOTEBOOK = _NOTEBOOK_DIR / "alchemi-agent-08-paths-of-least-resistance.ipynb"
-NAMES = ["ammonia inversion", "ethane rotation", "HCN to HNC", "malonaldehyde proton transfer"]
+NAMES = [  # every builder
+    "ammonia inversion", "ethane rotation", "corannulene bowl inversion", "HCN to HNC", "malonaldehyde proton transfer",
+]
+# the lesson's default set since 29 Nov 2026: HCN to HNC and ethane rotation are out, corannulene bowl inversion is in
+DEFAULT = ["ammonia inversion", "corannulene bowl inversion", "malonaldehyde proton transfer"]
 
 
 @pytest.fixture(autouse=True)
@@ -64,7 +69,7 @@ def _text(cell: dict) -> str:
 def test_every_table_matches_its_contract():
     found: dict[str, list[str]] = {}
     for cell in _cells():
-        for row in re.finditer(r"\| output\s*\| (.*?), in `agent08_work/(\w+)\.py` \|", _text(cell)):
+        for row in re.finditer(r"\| output\s*\| (.*?) \|\n\| file\s*\| `agent08_work/(\w+)\.py` \|", _text(cell)):
             found[row.group(2)] = re.findall(r"`(\w+)`", row.group(1))
     assert list(found) == list(agent08_check.STEPS)
     for step, names in found.items():
@@ -72,8 +77,64 @@ def test_every_table_matches_its_contract():
 
 
 def test_load_cells_follow_the_step_order():
-    loads = [_text(c).strip() for c in _cells() if c["cell_type"] == "code" and _text(c).startswith("%load")]
-    assert loads == [f"%load agent08_work/{spec.file}" for spec in agent08_check.STEPS.values()]
+    solutions = [_text(c) for c in _cells() if c["cell_type"] == "code" and "%load" in _text(c)]
+    assert solutions == [
+        f"# your agent writes this step here\n# without MCP: %load agent08_work/{spec.file}"
+        for spec in agent08_check.STEPS.values()
+    ]
+
+
+def test_one_results_cell_per_step_and_no_show_row_or_done_when():
+    """SPEC-V2: a results cell replaces the show cells; the show row and every Done when line go."""
+
+    texts = [_text(c) for c in _cells()]
+    cells = _cells()
+    results = [c for k, c in enumerate(cells) if k and cells[k - 1]["id"].endswith("-ask")]
+    # SPEC-V2 section 11: the results cell holds one comment line
+    line = ["# Analyze results - placeholder for agentic output"]
+    assert [(c["id"], c["cell_type"], c["source"]) for c in results] == [
+        ("a08-09", "code", line), ("a08-15", "code", line), ("a08-22", "code", line), ("a08-30", "code", line),
+    ]
+    assert not any(t.startswith("# ask your agent") for t in texts)
+    assert not any("| show |" in t or "Done when" in t for t in texts)
+    assert not any("helpers.visualize_" in t or "helpers.show_paths" in t for t in texts)
+
+
+def test_every_step_has_a_reading_line_and_an_analysis_cell():
+    """Results cell, the baseline reading line, then the analysis cell; no analysis-task paragraph."""
+
+    texts = [_text(c) for c in _cells()]
+    cells = [i for i, t in enumerate(texts) if t.startswith("*Your agent writes its analysis here.")]
+    assert len(cells) == 4
+    hop = cells.pop()  # section 4 has no reading line: request, results cell, analysis cell
+    assert texts[hop - 1] == "# Analyze results - placeholder for agentic output"
+    assert texts[hop - 2] == "🔍 Ask your agent to analyze the results."
+    for i in cells:
+        assert texts[i] == "*Your agent writes its analysis here. Without MCP, paste it from the chat.*"
+        assert texts[i - 2] == "# Analyze results - placeholder for agentic output" and texts[i - 3] == "🔍 Ask your agent to analyze the results."
+    assert [" ".join(texts[i - 1].split()) for i in cells] == [
+        "Each row is one path. Every image of every path sits in the same `Batch`.",
+        "Each path stopped at its own step, and the call ended with the slowest one. Each curve runs from reactant "
+        "to product. Its highest point is the barrier.",
+        "Read one path from end to end: its two ends, the images on the slope, the top.",
+    ]
+    ask = "🔍 Ask your agent to analyze the results."
+    assert [t for t in texts if "Ask your agent" in t][:3] == [ask] * 3
+    assert texts.count(ask) == 4
+    assert not any("For a reaction of your own" in t for t in texts)
+
+
+def test_an_analysis_request_follows_every_solution_cell():
+    """SPEC-V2 section 7: solution cell, the request line (id <solution id>-ask), then the results cell."""
+
+    cells = _cells()
+    ask = "🔍 Ask your agent to analyze the results."
+    for k, cell in enumerate(cells):
+        if _text(cell).startswith("# your agent writes this step here"):
+            after = cells[k + 1]
+            assert after["cell_type"] == "markdown" and after["id"] == cell["id"] + "-ask" and _text(after) == ask
+            assert cells[k + 2]["cell_type"] == "code"
+            assert _text(cells[k + 2]) == "# Analyze results - placeholder for agentic output"
 
 
 def test_setup_cell_is_what_the_check_runs():
@@ -87,31 +148,55 @@ def test_every_helper_call_in_the_notebook_exists():
         if cell["cell_type"] == "code":
             calls |= set(re.findall(r"helpers\.(\w+)\(", _text(cell)))
     assert calls == {
-        "configure_tutorial", "make_work_dir", "load_model", "load_reactions", "show_session",
-        "show_reactions", "show_paths", "show_neb_log", "plot_energy_profiles", "show_saddle_table",
+        "configure_tutorial", "make_work_dir", "load_model", "load_reactions",
+        "show_reactions",
     }
     for name in calls:
         assert callable(getattr(agent08, name)), name
         assert name in agent08.__all__, name
 
 
-def test_view_calls_take_the_names_their_step_returns():
+def test_visualize_helpers_take_the_names_their_step_returns():
+    """Each result helper lives in helpers/visualize/agent08.py, is re-exported, and takes the step's names."""
+
+    import inspect
+
+    from helpers.visualize import agent08 as visualize
+
     code = "\n".join(_text(c) for c in _cells() if c["cell_type"] == "code")
     assert "helpers.show_reactions(reactants, products, reaction_names)" in code
-    assert "helpers.show_paths(paths, reaction_names)" in code
-    assert "helpers.show_neb_log(neb_log, reaction_names)" in code
-    assert "helpers.plot_energy_profiles(relaxed_paths, path_energy, reaction_names, barriers, converged)" in code
-    assert "helpers.show_saddle_table(saddle_table)" in code
+    want = {
+        "visualize_paths": ["paths", "reaction_names"],
+        "visualize_neb_log": ["neb_log", "reaction_names"],
+        "visualize_energy_profiles": ["relaxed_paths", "path_energy", "reaction_names", "barriers", "converged"],
+        "visualize_saddle_table": ["saddle_table"],
+        "visualize_vacancy_hop": ["hop_path", "hop_barrier"],
+    }
+    assert set(visualize.__all__) == set(want)
+    for name, params in want.items():
+        helper = getattr(visualize, name)
+        assert getattr(agent08, name) is helper and name in agent08.__all__
+        assert list(inspect.signature(helper).parameters) == params
+        assert "Takes" in helper.__doc__ and "Prints one line" in helper.__doc__
+    for old in ("show_paths", "show_neb_log", "plot_energy_profiles", "show_saddle_table"):
+        assert not hasattr(agent08, old) and not hasattr(agent08_views, old) and not hasattr(visualize, old)
 
 
 def test_cells_have_ids_and_no_saved_outputs():
     cells = _cells()
     ids = [c["id"] for c in cells]
-    # numbered cells; the top animation and the roadmap strip carry ids of their own
-    assert all(re.fullmatch(r"a08-(\d\d|top|strip)", i) for i in ids)
-    numbered = [i for i in ids if i[4:].isdigit()]
-    assert numbered == sorted(numbered) and len(set(ids)) == len(ids)
-    assert ids[:5] == ["a08-01", "a08-top", "a08-02", "a08-strip", "a08-03"]
+    # numbered cells; the top graphic carries an id of its own
+    assert all(re.fullmatch(r"a08-(\d\d|\d\d-ask|top|strip|new-\d)", i) for i in ids)
+    # the order of the plan of 28 Nov: the Fine control cell a08-16 follows the analysis of its step
+    assert len(set(ids)) == len(ids)
+    assert ids == [
+        "a08-02", "a08-top", "a08-03", "a08-04", "a08-05", "a08-06",
+        "a08-07", "a08-08", "a08-08-ask", "a08-09", "a08-new-1", "a08-new-2", "a08-10",
+        "a08-11", "a08-12", "a08-13", "a08-14", "a08-14-ask", "a08-15", "a08-new-3", "a08-new-4", "a08-16", "a08-18",
+        "a08-19", "a08-20", "a08-21", "a08-21-ask", "a08-22", "a08-new-5", "a08-new-6", "a08-23",
+        "a08-26", "a08-27", "a08-28", "a08-29", "a08-29-ask", "a08-30", "a08-31", "a08-24", "a08-25",
+    ]
+    assert ids[:5] == ["a08-02", "a08-top", "a08-03", "a08-04", "a08-05"]
     for cell in cells:
         if cell["cell_type"] == "code":
             assert cell["outputs"] == [] and cell["execution_count"] is None
@@ -121,8 +206,8 @@ def test_cells_have_ids_and_no_saved_outputs():
 def test_step_tables_have_the_common_form():
     """Inputs separated by semicolons, outputs by commas, the file last."""
 
-    rows = [m.group(1) for c in _cells() for m in re.finditer(r"\| input\s*\| (.*?) \|", _text(c))]
-    assert rows == ["`reactants`; `products`; `neb_settings`", "`paths`; `model`; `neb_settings`", "`relaxed_paths`; `model`"]
+    rows = [m.group(1) for c in _cells() for m in re.finditer(r"\| data \| (.*?) \|", _text(c))]
+    assert rows == ["`reactants`; `products`", "`paths`", "`relaxed_paths`"]
 
 
 def test_the_check_runs_the_settings_the_notebook_shows():
@@ -136,21 +221,42 @@ def test_the_check_runs_the_settings_the_notebook_shows():
 
 
 def test_after_lists_follow_step_order():
-    order = list(agent08_check.STEPS)
-    for step, spec in agent08_check.STEPS.items():
-        assert list(spec.after) == order[: order.index(step)], step
+    """The molecular steps run on the files before them; the vacancy hop has its own data and model."""
+
+    order = [step for step in agent08_check.STEPS if step != "vacancy_hop"]
+    for step in order:
+        assert list(agent08_check.STEPS[step].after) == order[: order.index(step)], step
+    assert agent08_check.STEPS["vacancy_hop"].after == ()
 
 
-def test_show_session_text(capsys):
+def test_show_session_in_a_kernel_renders_the_guide_once(capsys, monkeypatch):
+    """Inside a notebook kernel: the guide as Markdown only, then the three lines of this lesson."""
+
+    import IPython
+
+    rendered = []
+    monkeypatch.setattr(IPython, "get_ipython", lambda: object())
+    monkeypatch.setattr(ipy_display, "display", lambda *objs, **kw: rendered.extend(objs))
     agent08.show_session()
+    guide = (_NOTEBOOK_DIR / "AGENT-GUIDE.md").read_text(encoding="utf-8")
+    assert len(rendered) == 1 and isinstance(rendered[0], ipy_display.Markdown) and rendered[0].data == guide
     assert capsys.readouterr().out == (
-        "Give these to your agent when you start the session:\n"
         "  notebook    notebooks/alchemi-agent-08-paths-of-least-resistance.ipynb\n"
         "  helpers     from helpers import agent08 as helpers\n"
         "  work in     notebooks/agent08_work/\n"
-        "  check with  python -m helpers.agent08 check <step>\n"
-        "  each file   runs in a notebook cell (%load), after the earlier files\n"
-        "  always      run the check from notebooks/ after you write a file, and fix\n              what it reports; <step> is the file name without .py\n"
+    )
+
+
+def test_show_session_text(capsys):
+    """No IPython kernel (a script or the step check): the guide as plain text, then the three lesson lines."""
+
+    agent08.show_session()
+    guide = (_NOTEBOOK_DIR / "AGENT-GUIDE.md").read_text(encoding="utf-8")
+    assert capsys.readouterr().out == (
+        guide.rstrip("\n") + "\n\n"
+        "  notebook    notebooks/alchemi-agent-08-paths-of-least-resistance.ipynb\n"
+        "  helpers     from helpers import agent08 as helpers\n"
+        "  work in     notebooks/agent08_work/\n"
     )
 
 
@@ -184,7 +290,22 @@ def test_four_reactions_with_matched_atoms():
         a, b = build()
         assert a.get_chemical_symbols() == b.get_chemical_symbols()
         formulas.append(a.get_chemical_formula())
-    assert formulas == ["H3N", "C2H6", "CHN", "C3H4O2"]
+    assert formulas == ["H3N", "C2H6", "C20H10", "CHN", "C3H4O2"]
+
+
+def test_corannulene_ends_are_mirror_bowls_with_the_atoms_kept():
+    a, b = agent08.REACTIONS["corannulene bowl inversion"]()
+    assert a.get_chemical_formula() == "C20H10" and len(a) == 30
+    assert a.get_chemical_symbols() == b.get_chemical_symbols()
+    assert np.allclose(b.positions, a.positions * np.array([1.0, 1.0, -1.0]))
+    hub, rim = a.positions[:5], a.positions[10:20]
+    assert hub[:, 2].mean() > rim[:, 2].mean()  # a bowl: hub above the rim, the product below
+    from ase.neighborlist import natural_cutoffs, neighbor_list
+
+    for saved in agent08._saved_ends(["corannulene bowl inversion"]):  # the relaxed ends: corannulene's bonds
+        first, _ = neighbor_list("ij", saved[0], natural_cutoffs(saved[0], mult=1.1))
+        counts = np.bincount(first, minlength=30)
+        assert counts[:20].tolist() == [3] * 20 and counts[20:].tolist() == [1] * 10  # three neighbours per C
 
 
 def test_ammonia_product_is_the_mirror_image_with_h_kept():
@@ -305,6 +426,24 @@ def test_the_setup_model_is_one_group_and_prints_no_aimnet2_warning():
     assert "Converting a tensor with requires_grad=True to a scalar" not in done.stderr
 
 
+def test_load_model_puts_the_root_logger_level_back():
+    """Loading AIMNet2 sets the root logger to INFO; load_model restores the level and keeps the handlers."""
+
+    import logging
+
+    _needs_aimnet2()
+    agent08.configure_tutorial()
+    root = logging.getLogger()
+    level, handlers = root.level, list(root.handlers)
+    try:
+        root.setLevel(logging.WARNING)
+        agent08.load_model("cpu")
+        assert root.level == logging.WARNING
+        assert all(h in root.handlers for h in handlers)
+    finally:
+        root.setLevel(level)
+
+
 def test_configure_tutorial_installs_the_aimnet2_warning_filter():
     import warnings
 
@@ -352,8 +491,23 @@ def test_loader_gives_tight_ends_from_the_saved_file():
     agent08.configure_tutorial()
     model = agent08.load_model("cpu")
     reactants, products, names = agent08.load_reactions(model)
-    assert names == NAMES
+    assert names == DEFAULT == list(agent08.DEFAULT_REACTIONS)
     assert max(agent08.largest_forces(model, reactants + products)) <= agent08.RELAX_FMAX == 0.0005
+
+
+def test_loader_prints_its_data_line_and_the_notes_for_the_agent(capsys):
+    _needs_aimnet2()
+    agent08.configure_tutorial()
+    model = agent08.load_model("cpu")
+    capsys.readouterr()
+    agent08.load_reactions(model)
+    assert capsys.readouterr().out == (
+        "reactions: 3 reactions of 4 to 30 atoms (ammonia inversion, corannulene bowl inversion, "
+        "malonaldehyde proton transfer), a relaxed reactant and product for each; built for this course "
+        "with ASE, no outside data\n"
+        "note for your agent: atoms are in the same order at both ends and the two ends already lie over "
+        "each other; do not align them again\n"
+    )
 
 
 def test_model_gives_second_derivatives():
@@ -492,11 +646,45 @@ def test_figures_use_the_course_font_and_size(neb_log):
 
 
 def test_plots_show_one_picture_with_alt_text_and_the_table(neb_log, shown):
-    agent08_views.show_neb_log(neb_log, ["a", "b"])
+    agent08.visualize_neb_log(neb_log, ["a", "b"])
     picture, table = (item.data for item in shown)
     assert picture.count("<img ") == 1 and "max-width:920px" in picture
     assert f'alt="{agent08_views.LABELS["neb_log"]["alt"]}"' in picture
     assert "<th style='text-align:left'>Stopped at step</th>" in table and "<td style='text-align:left'>0.4400</td>" in table
+
+
+def test_each_view_prints_one_plain_line_with_what_its_analysis_asks_for(neb_log, shown, capsys):
+    """The agent does not run cells: the quantities of each analysis task are printed as text."""
+
+    pd = pytest.importorskip("pandas")
+    agent08.visualize_paths(FakeBatch([8, 8], [4, 3]), ["a", "b"])
+    assert capsys.readouterr().out == "paths: 2 in one Batch; images per path: a 8; b 8\n"
+    agent08.visualize_neb_log(neb_log, ["a", "b"])
+    line = capsys.readouterr().out
+    assert line == "stopped at step (first step finished): a 2; b 4\n"
+    batch = FakeBatch([3, 3], [2, 2])
+    energy = np.array([0.0, 0.5, 0.1, 1.0, 1.2, 0.9])
+    agent08.visualize_energy_profiles(batch, energy, ["a", "b"], [0.5, 0.2], [True, False])
+    assert capsys.readouterr().out == (
+        "barriers: a 0.5000 eV (11.53 kcal/mol), converged yes; b 0.2000 eV (4.61 kcal/mol), converged no\n"
+    )
+    table = pd.DataFrame(
+        {"path": ["a", "a", "b"], "image": [0, 1, 0], "n_imaginary": [0, 1, 0], "saddle": ["no", "yes", "no"]}
+    )
+    agent08.visualize_saddle_table(table)
+    assert capsys.readouterr().out == "saddle points (images marked yes): a image 1 (imaginary modes: 1); b none\n"
+    agent08.visualize_saddle_table([{"n": 1, "saddle": "no"}])
+    assert capsys.readouterr().out.startswith("saddle_table has no path")
+
+
+def test_the_visualize_module_lists_only_its_helpers():
+    """An agent that lists the module sees the visualize_* helpers; the rest is private."""
+
+    public = [n for n in dir(visualize_module) if not n.startswith("_")]
+    assert public == sorted(visualize_module.__all__) == [
+        "visualize_energy_profiles", "visualize_neb_log", "visualize_paths", "visualize_saddle_table",
+        "visualize_vacancy_hop",
+    ]
 
 
 def test_paths_table_has_one_row_per_path():
@@ -510,17 +698,39 @@ def test_player_has_one_card_per_path_and_counts_images():
     markup = agent08_views.paths_player_markup(FakeBatch([5, 7], [4, 8]), ["first path", "second path"])
     assert markup.count("<iframe") == 1 and "mountPlayer" in markup
     assert "first path" in markup and "second path" in markup
-    assert "replace(/^Step/,&quot;Image&quot;)" in markup
+    assert "&quot;step_word&quot;:&quot;Image&quot;" in markup  # the counter reads "Image 1 / 8"
 
 
 def test_reactions_view_mounts_both_ends_of_every_reaction():
     pairs = [build() for build in agent08.REACTIONS.values()]
     markup = agent08_views.reactions_markup([a for a, _ in pairs], [b for _, b in pairs], NAMES)
-    assert markup.count("<iframe") == 1 and markup.count("AlchemiViewer.mountStructure(") == 8
+    assert markup.count("<iframe") == 1 and markup.count("AlchemiViewer.mountStructure(") == 2 * len(agent08.REACTIONS)
     for word in NAMES + ["reactant", "product"]:
         assert word in markup
-    with pytest.raises(ValueError, match="4 reactants and 3 products"):
+    with pytest.raises(ValueError, match="5 reactants and 3 products"):
         agent08_views.reactions_markup([a for a, _ in pairs], [b for _, b in pairs][:3], NAMES)
+
+
+def test_only_the_bowl_flip_is_shown_side_on():
+    """Corannulene's bowl turns side-on in the cards and the player; the other molecules keep the viewer's turn."""
+
+    from ase.io import read
+
+    frames = read(agent08.REACTIONS_FILE, index=":")
+    ends = {}
+    for atoms in frames:
+        ends.setdefault(atoms.info["reaction"], {})[atoms.info["end"]] = atoms
+    side_on = [n for n in NAMES if agent08_views._side_on_turn(ends[n]["reactant"].positions, ends[n]["product"].positions)]
+    assert side_on == ["corannulene bowl inversion"]
+    turn = agent08_views._side_on_turn(ends[side_on[0]]["reactant"].positions, ends[side_on[0]]["product"].positions)
+    hydrogen = np.asarray(ends[side_on[0]]["reactant"].get_chemical_symbols()) == "H"
+    for end, sign in (("reactant", 1), ("product", -1)):  # z is up the screen: the rim (H) above the hub, then below
+        z = turn(ends[side_on[0]][end].positions)[:, 2]
+        assert sign * (z[hydrogen].mean() - z[~hydrogen].mean()) > 0.3
+    markup = agent08_views.reactions_markup(
+        [ends[n]["reactant"] for n in DEFAULT], [ends[n]["product"] for n in DEFAULT], DEFAULT
+    )
+    assert len(re.findall(r"&quot;periodic&quot;:\s?true", markup)) == 2  # the two corannulene cards only
 
 
 def test_saddle_table_is_shown_as_it_is_grouped_by_path():
@@ -550,13 +760,34 @@ def test_saddle_view_headers_have_units_and_one_number_format():
     })
     markup = agent08_views.saddle_table_html(sample)
     heads = re.findall(r"<th style='text-align:left'>([^<]*)</th>", markup.split("<tbody>")[0])
-    assert heads == ["Saddle point", "Image", "Energy [eV]", "Largest force [eV/Å]", "Stationary",
+    assert heads == ["Saddle point", "Image", "Relative energy [kcal/mol]", "Largest force [eV/Å]", "Stationary",
                      "Lowest frequency [cm⁻¹]", "Second frequency [cm⁻¹]", "Imaginary modes"]
     cells = re.findall(r"<td style='text-align:left'>([^<]*)</td>", markup)
-    assert cells == ["yes", "0", "-1539.7749", "0.0000", "yes", "-1002.6050", "1416.7000", "1"]
+    assert cells == ["yes", "0", "0.00", "0.0000", "yes", "-1002.6050", "1416.7000", "1"]
     trial = pd.DataFrame({"path": ["a"], "image": [0], "largest_force": [0.0294], "imaginary_modes": [0], "saddle": ["no"]})
     heads = re.findall(r"<th style='text-align:left'>([^<]*)</th>", agent08_views.saddle_table_html(trial).split("<tbody>")[0])
     assert heads == ["Saddle point", "Image", "Largest force [eV/Å]", "Imaginary modes"]
+
+
+def test_saddle_view_shows_energy_relative_to_image_0_in_kcal_per_mol():
+    """The educator's call of 29 Nov: relative energies in kcal/mol, image 0 of each path at 0.00.
+
+    The learner's table keeps its energies in eV; only the view converts."""
+
+    pd = pytest.importorskip("pandas")
+    table = pd.DataFrame({
+        "path": ["a", "a", "a", "b", "b"], "image": [2, 0, 1, 0, 1],
+        "energy_eV": [-10.0, -10.5, -10.2, -3.0, -2.9], "fmax_eV_per_A": [0.001, 0.0, 0.3, 0.0, 0.1],
+        "saddle": ["yes", "no", "no", "no", "yes"],
+    })
+    before = table.copy()
+    markup = agent08_views.saddle_table_html(table)
+    rows = [re.findall(r"<td style='text-align:left'>([^<]*)</td>", r) for r in re.split(r"<tr[ >]", markup)[1:]]
+    energies = [r[2] for r in rows if r]
+    assert energies == ["0.00", "6.92", "11.53", "0.00", "2.31"]  # 0.3 eV and 0.5 eV, 0.1 eV, x 23.0605
+    assert table.equals(before)
+    kcal = pd.DataFrame({"path": ["a", "a"], "image": [0, 1], "energy_kcal_mol": [1.0, 3.5], "saddle": ["no", "yes"]})
+    assert "<td style='text-align:left'>2.50</td>" in agent08_views.saddle_table_html(kcal)
 
 
 def test_saddle_view_sorts_the_images_of_each_path_and_counts_the_yes_rows():
@@ -739,7 +970,7 @@ def test_neb_contract_passes_and_reports_every_path(fake_batches, tmp_path):
 
 
 def test_a_path_that_ran_out_of_steps_passes_as_unexpected(fake_batches, tmp_path):
-    """Done when asks for a barrier and a converged yes or no per path, not for convergence."""
+    """The step asks for a barrier and a converged yes or no per path, not for convergence."""
 
     cut_off = [(0, 0, 1, 1.0), (0, 1, 1, 2.0), (1, 0, 2, 0.04), (1, 1, 1, 0.44)]
     ns = _neb_ns(tmp_path, cut_off, converged=np.array([True, False]))
@@ -1037,9 +1268,9 @@ def test_saddle_messages(fake_batches):
         "a: the table says yes for the first image, an end of the path; the ends are relaxed minima, "
         "so the answer for an end is no"
     ]
-    assert lines(answers=None) == ["saddle_table has no column of yes or no; Done when asks for a yes or no for every image"]
+    assert lines(answers=None) == ["saddle_table has no column of yes or no; the step asks for a yes or no for every image"]
     assert lines(force=None, n_imaginary=None) == [
-        "saddle_table holds no numbers behind the answers; Done when asks for them", NO_COUNT
+        "saddle_table holds no numbers behind the answers; the step asks for them", NO_COUNT
     ]
     assert lines(force=None, n_imaginary=[0, 0, 1, 0, 0] * 2) == []  # a count is a number too
     ns = _saddle_ns(_TOPS)
@@ -1174,13 +1405,13 @@ def test_the_step_file_runs_twice(light, capsys):
 def test_main_prints_usage_for_an_unknown_step(capsys):
     assert agent08_check.main(["agent08", "check", "nonsense"]) == 2
     assert agent08_check.main(["agent08"]) == 2
-    assert "usage: python -m helpers.agent08 check <paths|neb|saddle>" in capsys.readouterr().err
+    assert "usage: python -m helpers.agent08 check <paths|neb|saddle|vacancy_hop>" in capsys.readouterr().err
 
 
 def test_check_accepts_names_paths_and_numbers():
     for spelled, expected in (("2", "neb"), ("neb", "neb"), ("neb.py", "neb"), ("agent08_work/saddle.py", "saddle"), ("3", "saddle")):
         assert agent08_check.resolve_step(spelled) == expected
-    assert agent08_check.resolve_step("4") == "4"
+    assert agent08_check.resolve_step("4") == "vacancy_hop" and agent08_check.resolve_step("5") == "5"
     assert agent08_check.resolve_step("barriers") == agent08_check.resolve_step("barriers.py") == "neb"  # the merged step
 
 
@@ -1208,6 +1439,15 @@ def test_neb_watch_counts_runs_and_puts_the_class_back():
     assert NEB.run is before and "run" not in NEB.__dict__
 
 
+def test_the_checks_own_setup_run_prints_nothing(monkeypatch, capsys):
+    """The loader's lines and the session lines are for the notebook; a check run does not repeat them."""
+
+    monkeypatch.setattr(agent08_check, "SETUP_CELL", "print('loader line')\nwork_dir = '/nonexistent-agent08'")
+    agent08_check.check_step("paths")
+    captured = capsys.readouterr()
+    assert "loader line" not in captured.out and "loader line" not in captured.err
+
+
 def test_a_setup_cell_that_fails_is_one_line(monkeypatch, capsys):
     """A setup cell that fails gives one line, with no traceback."""
 
@@ -1216,3 +1456,194 @@ def test_a_setup_cell_that_fails_is_one_line(monkeypatch, capsys):
     assert capsys.readouterr().out.strip() == (
         "paths: the notebook's setup cell failed: RuntimeError: the model file is missing: /x/model.pt"
     )
+
+
+# ---------------------------------------------------------------------------
+# Section 4: a barrier in a material (the copper vacancy hop)
+# ---------------------------------------------------------------------------
+
+HOP_LINES = (
+    "copper vacancy hop: fcc copper, 107 atoms, one vacancy; the two ends of one hop, built for this course with ASE\n"
+    "note for your agent: the cell is periodic and stays fixed along the path\n"
+    "note for your agent: atoms are in the same order at both ends\n"
+)
+
+
+def test_section_4_cells_are_the_given_text():
+    texts = {c["id"]: _text(c) for c in _cells()}
+    assert "4. A barrier in a material</h2>" in texts["a08-26"]
+    assert texts["a08-26"].endswith(
+        "We often want to study barriers in materials: they drive diffusion, ion\ntransport and how defects move. "
+        "Using Toolkit, let's implement an\nexample: a copper atom hops into a neighbouring vacancy in the crystal."
+    )
+    assert texts["a08-27"].startswith("> ⚠️ **Limitations you should be aware of**")
+    assert texts["a08-28"].startswith("#### 🧪 Try it: a vacancy hop in copper")
+    assert "| data     | `helpers.load_copper_vacancy_hop()` |" in texts["a08-28"]
+    assert texts["a08-29"] == "# your agent writes this step here\n# without MCP: %load agent08_work/vacancy_hop.py"
+
+
+def test_copper_loader_prints_its_lines_and_gives_the_two_ends(capsys):
+    reactant, product = agent08.load_copper_vacancy_hop()
+    assert capsys.readouterr().out == HOP_LINES
+    assert len(reactant) == len(product) == 107
+    assert set(reactant.get_chemical_symbols()) == {"Cu"}
+    assert reactant.get_chemical_symbols() == product.get_chemical_symbols()
+    assert reactant.pbc.all() and product.pbc.all()
+    assert np.allclose(reactant.cell.array, product.cell.array)
+    cell = reactant.cell.array
+    assert np.allclose(cell, np.diag([cell[0, 0]] * 3)) and abs(cell[0, 0] / 3 - 3.64) < 0.01  # the model's a
+    moved = np.linalg.norm(reactant.positions - product.positions, axis=1)
+    assert int((moved > 1.0).sum()) == 1  # one atom hops; the rest relax by a little
+    assert abs(moved.max() - cell[0, 0] / 3 / np.sqrt(2)) < 0.2  # about one nearest-neighbour distance
+    assert "copper vacancy hop" in agent08.load_copper_vacancy_hop.__doc__
+
+
+def test_copper_ends_builder_puts_the_hop_inside_the_cell():
+    reactant, product, hopper = agent08._copper_ends(3.64)
+    assert len(reactant) == 107 and reactant.pbc.all()
+    step = product.positions[hopper] - reactant.positions[hopper]
+    assert np.isclose(np.linalg.norm(step), 3.64 / np.sqrt(2))
+    assert ((product.get_scaled_positions(wrap=False) >= 0) & (product.get_scaled_positions(wrap=False) < 1)).all()
+
+
+def _hop_batch(images=8, shift_last=False, energy=None):
+    """One periodic path of one moving atom in a 10 Å cubic cell."""
+
+    cell = np.eye(3) * 10.0
+    blocks = []
+    for k in range(images):
+        bump = 0.2 * np.sin(np.pi * k / (images - 1))  # a relaxed path is not the straight line
+        x = np.array([[9.5 + k * 1.0 / (images - 1), 5.0 + bump, 5.0], [2.0, 2.0, 2.0]])
+        blocks.append(x)
+    if shift_last:  # the last end wrapped back into the cell, as interpolate_paths keeps it
+        blocks[-1] = blocks[-1] - np.array([[10.0, 0.0, 0.0], [0.0, 0.0, 0.0]])
+    energy = np.sin(np.linspace(0, np.pi, images)) * 0.5 if energy is None else energy
+    return FakeBatch(
+        [images], [2], np.concatenate(blocks),
+        cell=np.repeat(cell[None], images, axis=0), pbc=np.ones((images, 3), bool), energy=energy.reshape(-1, 1),
+    )
+
+
+def test_minimum_image_path_length_ignores_a_wrapped_end():
+    plain = agent08_views.hop_profile_data(_hop_batch())
+    wrapped = agent08_views.hop_profile_data(_hop_batch(shift_last=True))
+    assert np.allclose(plain["length"], wrapped["length"]) and 1.0 < wrapped["length"][-1] < 1.2
+    assert plain["top"] in (3, 4) and np.isclose(plain["energy"][0], 0.0)
+    with pytest.raises(ValueError, match="holds 2 paths"):
+        agent08_views.hop_profile_data(FakeBatch([4, 4], [2, 2], cell=np.eye(3)[None].repeat(8, 0), pbc=np.ones((8, 3))))
+
+
+def test_molecular_views_stay_without_a_cell():
+    """The cell-aware code is for the hop only; the paths player of the molecules is unchanged."""
+
+    markup = agent08_views.paths_player_markup(FakeBatch([5, 7], [4, 8]), ["first path", "second path"])
+    assert re.search(r"&quot;cell&quot;:\s?null", markup)
+
+
+def test_vacancy_hop_view_draws_the_profile_plays_the_cell_and_prints_one_line(shown, capsys):
+    batch = _hop_batch()
+    figure = agent08_views.build_vacancy_hop_figure(batch, 0.5)
+    axis = figure.axes[0]
+    assert axis.get_xlabel() == "Path length [Å]" and axis.get_ylabel() == "Energy [eV]"
+    assert axis.get_title(loc="left") == "Vacancy hop in copper: barrier 0.50 eV"
+    markup = agent08_views.vacancy_hop_player_markup(batch)
+    assert markup.count("<iframe") == 1 and "cell_edges" in markup and re.search(r"&quot;periodic&quot;:\s?true", markup)
+    agent08.visualize_vacancy_hop(batch, 0.7067)
+    assert capsys.readouterr().out == "vacancy hop in copper: barrier 0.71 eV\n"
+    assert len(shown) == 2
+
+
+class _HopModel:
+    """Energies by image: a hump of 0.5 eV in the middle of the path."""
+
+    def __call__(self, batch):
+        n = len(batch.num_nodes_per_graph)
+        return {"energy": np.sin(np.linspace(0, np.pi, n)) * 0.5, "forces": np.zeros((int(np.sum(batch.num_nodes_per_graph)), 3))}
+
+
+def _hop_ns(monkeypatch, barrier=None, **batch_kw):
+    from ase import Atoms
+
+    batch = _hop_batch(**batch_kw)
+    images = agent08_views.path_images(batch)[0]
+    ends = []
+    for image in (images[0], images[-1]):
+        ends.append(Atoms("CuCu", positions=image.positions, cell=np.eye(3) * 10.0, pbc=True))
+    monkeypatch.setattr(agent08, "load_copper_vacancy_hop", lambda: (ends[0], ends[1]))
+    want = float(np.sin(np.linspace(0, np.pi, 8))[1:-1].max() * 0.5)
+    ns = {"hop_path": batch, "hop_barrier": want if barrier is None else barrier,
+          "neb_settings": {"num_images": 8, "fmax": 0.003, "regular_fmax": 0.03, "n_steps": 600}}
+    ctx = {"any_neb_calls": 1, "any_neb": SimpleNamespace(model=_HopModel(), climbing=object())}
+    return ns, ctx
+
+
+def test_vacancy_hop_contract_passes_and_reports_the_barrier(fake_batches, monkeypatch):
+    ns, ctx = _hop_ns(monkeypatch)
+    problems, notes = agent08_check._check_vacancy_hop(ns, ctx)
+    assert problems == [] and len(notes) == 1 and notes[0].startswith("barrier 0.4")
+
+
+def test_vacancy_hop_messages(fake_batches, monkeypatch):
+    ns, ctx = _hop_ns(monkeypatch, barrier=0.9)
+    assert any(line.startswith("hop_barrier is 0.9") for line in agent08_check._check_vacancy_hop(ns, ctx)[0])
+    ns, ctx = _hop_ns(monkeypatch)
+    ns["hop_path"] = "a list"
+    assert agent08_check._check_vacancy_hop(ns, ctx)[0] == [agent08_check.LINES["hop_type"].format(type="str")]
+    ns, ctx = _hop_ns(monkeypatch)
+    ctx["any_neb_calls"] = 0
+    assert agent08_check.LINES["hop_no_neb"] in agent08_check._check_vacancy_hop(ns, ctx)[0]
+    ns, ctx = _hop_ns(monkeypatch)
+    ctx["any_neb"].climbing = None
+    assert agent08_check.LINES["hop_no_climbing"] in agent08_check._check_vacancy_hop(ns, ctx)[0]
+    ns, ctx = _hop_ns(monkeypatch)
+    ns["hop_path"].pbc = np.zeros((8, 3), bool)
+    assert any(line.startswith("hop_path has pbc") for line in agent08_check._check_vacancy_hop(ns, ctx)[0])
+
+
+def test_vacancy_hop_sample_uses_the_lessons_names():
+    code = (_NOTEBOOK_DIR.parent / "solutions" / "agent-08" / "vacancy_hop.py").read_text()
+    for name in ("helpers.load_copper_vacancy_hop()", 'MACEWrapper.from_checkpoint("medium-mpa-0"', "enable_cueq",
+                 "torch.float32", 'neb_settings["num_images"]', 'neb_settings["fmax"]', 'neb_settings["regular_fmax"]',
+                 "hop_path =", "hop_barrier ="):
+        assert name in code, name
+
+
+
+def test_explore_more_has_four_boxes_with_their_links():
+    """The educator's row of 29 Nov: four boxes in one style, each with its own link."""
+
+    text = next(_text(c) for c in _cells() if c["id"] == "a08-24")
+    links = re.findall(r'<a href="([^"]+)">([^<]+)</a>', text)
+    assert [title for _, title in links] == [
+        "A better first path", "Other optimizers and force rules", "Hessians without the matrix", "Reaction paths guide",
+    ]
+    assert links[0][0] == "https://nvidia.github.io/nvalchemi-toolkit/userguide/dynamics_mep.html#building-the-initial-path"
+    assert links[1][0] == "https://github.com/NVIDIA/nvalchemi-toolkit/blob/v0.3.0/examples/advanced/_dneb_method.py"
+    assert links[3][0] == "https://nvidia.github.io/nvalchemi-toolkit/userguide/dynamics_mep.html"
+    assert "Initial paths, NEB methods, NEB by hand with hooks, and periodic paths." in text
+    assert text.count('<div style="flex: 1 1 190px;') == 4 and text.count("explore-workflows-light.svg") == 4
+
+
+def test_energy_tolerance_follows_float32_steps():
+    """0.005 eV for small molecules; corannulene's -21 000 eV total energy gets eight float32 steps (0.0156 eV)."""
+
+    small, _, large = agent08_check.energy_tolerance([-1540.0, -7274.0, -21000.0])
+    assert small == agent08_check.ENERGY_TOLERANCE
+    assert np.isclose(large, 8 * 0.001953125) and large > 0.0098  # the largest difference seen between two calls
+
+
+def test_saddle_view_highlights_the_yes_row_of_each_path():
+    """The educator's call of 29 Nov: the yes row has a light green background and bold text; nothing else changes."""
+
+    pd = pytest.importorskip("pandas")
+    table = pd.DataFrame({
+        "path": ["a", "a", "b", "b"], "image": [0, 1, 0, 1], "fmax_eV_per_A": [0.3, 0.001, 0.002, 0.4],
+        "saddle": ["no", "yes", "yes", "no"],
+    })
+    markup = agent08_views.saddle_table_html(table)
+    marked = "<tr style='background:rgba(118,185,0,0.12);font-weight:bold'>"
+    assert markup.count(marked) == 2
+    rows = re.findall(r"(<tr[^>]*>)<td style='text-align:left'>(yes|no)</td>", markup)
+    assert [(opening == marked, answer) for opening, answer in rows] == [
+        (False, "no"), (True, "yes"), (True, "yes"), (False, "no"),
+    ]

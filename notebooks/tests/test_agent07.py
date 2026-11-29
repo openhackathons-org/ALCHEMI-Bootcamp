@@ -22,6 +22,7 @@ _NOTEBOOK_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_NOTEBOOK_DIR))
 
 from helpers import agent07, agent07_check
+from helpers.visualize import agent07 as visualize07
 
 NOTEBOOK = _NOTEBOOK_DIR / "alchemi-agent-07-one-out-one-in.ipynb"
 
@@ -41,7 +42,16 @@ def _code() -> str:
 
 def test_notebook_cells_have_ids_and_no_outputs():
     cells = _cells()
-    assert [c["id"] for c in cells] == [f"a07-{n:02d}" for n in range(1, len(cells) + 1)]
+    ids = [c["id"] for c in cells]
+    assert [i for i in ids if not i.startswith("a07-new-") and not i.endswith("-ask")] == [
+        "a07-03", "a07-02"] + [f"a07-{n:02d}" for n in range(5, 28)]  # no banner (01) or roadmap (04)
+    ask = "🔍 Ask your agent to analyze the results."
+    for solution in ("a07-10", "a07-14", "a07-18", "a07-24"):
+        at = ids.index(solution)
+        assert ids[at + 1] == f"{solution}-ask" and "".join(cells[at + 1]["source"]) == ask
+        assert cells[at + 2]["cell_type"] == "code"  # the results cell
+        assert "".join(cells[at + 2]["source"]) == "# Analyze results - placeholder for agentic output"
+    assert [i for i in ids if i.startswith("a07-new-")] == [f"a07-new-{n}" for n in (1, 2, 3, 4, 6, 8, 10)]
     assert all(not c["outputs"] and c["execution_count"] is None for c in cells if c["cell_type"] == "code")
 
 
@@ -53,7 +63,7 @@ def test_notebook_calls_only_helpers_that_exist():
 
 
 def test_notebook_loads_the_files_the_check_knows():
-    loaded = re.findall(r"^%load agent07_work/(\w+\.py)$", _code(), flags=re.M)
+    loaded = re.findall(r"^# without MCP: %load agent07_work/(\w+\.py)$", _code(), flags=re.M)
     assert loaded == [agent07_check.STEPS[s].file for s in ("fused", "refill", "staged", "relax_md")]
 
 
@@ -67,7 +77,7 @@ def test_text_names_every_output_the_check_asks_for():
 def test_setup_cell_and_check_agree():
     """The names the setup cell sets are the ones the check sets, with the same values."""
 
-    setup = next("".join(c["source"]) for c in _cells() if "helpers.prepare_study" in "".join(c["source"]))
+    setup = next("".join(c["source"]) for c in _cells() if "helpers.prepare_ncia_trajectories" in "".join(c["source"]))
     check = agent07_check.setup_source("full")
     for name in ("batch_multiplier", "max_batch_size", "max_atoms"):
         value = re.search(rf"^{name} = (\S+)", setup, flags=re.M).group(1)
@@ -99,16 +109,91 @@ def test_small_size_follows_the_environment(monkeypatch):
 
 
 def test_show_session(capsys):
+    """The agent guide as plain text, then the three lines of the lesson."""
+
     agent07.show_session()
     out = capsys.readouterr().out
-    assert "notebooks/alchemi-agent-07-one-out-one-in.ipynb" in out
-    assert "python -m helpers.agent07 check <step>" in out
-    assert "notebooks/agent07_work/" in out
-    lines = out.splitlines()
-    check = lines.index("  check with  python -m helpers.agent07 check <step>")
-    assert lines[check + 1] == "  each file   runs in a notebook cell (%load), after the earlier files"
-    assert lines[check + 2] == "  always      run the check from notebooks/ after you write a file, and fix"
-    assert lines[check + 3] == "              what it reports; <step> is the file name without .py"
+    guide = (_NOTEBOOK_DIR / "AGENT-GUIDE.md").read_text(encoding="utf-8")
+    assert out.startswith(guide)
+    assert out[len(guide):].splitlines()[-3:] == [
+        "notebook    notebooks/alchemi-agent-07-one-out-one-in.ipynb",
+        "helpers     from helpers import agent07 as helpers",
+        "work in     notebooks/agent07_work/",
+    ]
+    assert "check with" not in out and "prompt-check" not in out
+
+
+def test_show_session_in_a_kernel_renders_the_guide_once(monkeypatch, capsys):
+    """Inside a kernel the guide is shown once, rendered; only the three lesson lines are printed."""
+
+    import IPython
+    import IPython.display
+
+    shown = []
+    monkeypatch.setattr(IPython, "get_ipython", lambda: object())
+    monkeypatch.setattr(IPython.display, "display", lambda value: shown.append(value))
+    agent07.show_session()
+    out = capsys.readouterr().out
+    guide = (_NOTEBOOK_DIR / "AGENT-GUIDE.md").read_text(encoding="utf-8")
+    assert len(shown) == 1 and shown[0].data == guide
+    assert out.splitlines() == [
+        "notebook    notebooks/alchemi-agent-07-one-out-one-in.ipynb",
+        "helpers     from helpers import agent07 as helpers",
+        "work in     notebooks/agent07_work/",
+    ]
+
+
+def test_visualize_module_exports_only_visualize_names():
+    public = [n for n in vars(visualize07) if not n.startswith("_") and callable(getattr(visualize07, n))
+              and getattr(getattr(visualize07, n), "__module__", None) == visualize07.__name__]
+    assert sorted(public) == sorted(visualize07.__all__)
+    assert all(n.startswith("visualize_") for n in visualize07.__all__)
+
+
+def test_steps_have_solution_results_and_analysis_cells():
+    """Each step: a solution cell, a results cell, an analysis cell; no show row, no "Done when"."""
+
+    cells = _cells()
+    sources = ["".join(c["source"]) for c in cells]
+    assert sum(s.startswith("# your agent writes this step here") for s in sources) == 4
+    results = [c for c in cells if "".join(c["source"]) == "# Analyze results - placeholder for agentic output"]
+    assert [c["id"] for c in results] == ["a07-11", "a07-15", "a07-19", "a07-25"]
+    analysis = [c for c in cells if "".join(c["source"]).startswith("*Your agent writes its analysis here.")]
+    assert len(analysis) == 5 and all(c["cell_type"] == "markdown" for c in analysis)
+    text = "\n".join(s for c, s in zip(cells, sources) if c["cell_type"] == "markdown")
+    assert "about half" not in text and "Done when" not in text and "| show |" not in text
+    first_pass = "\n".join(s for c, s in zip(cells, sources) if c["cell_type"] == "markdown" and not c["id"].endswith("-ask"))
+    assert "Ask your agent" not in first_pass
+
+
+def test_notebook_does_not_show_the_agent_guide():
+    """The setup cell no longer calls show_session (SPEC-V2 section 12); the function stays."""
+
+    assert "show_session" not in _code() and "AGENT-GUIDE" not in _code()
+    assert callable(agent07.show_session)
+
+
+def test_old_view_names_are_gone():
+    for name in ("show_stage_changes", "show_refill", "show_staged", "compare_routes"):
+        assert not hasattr(agent07, name), name
+    assert all(name.startswith("visualize_") for name in visualize07.__all__)
+    assert set(visualize07.__all__) <= set(agent07.__all__)
+
+
+def test_loader_lines():
+    """The loader's line for the default study, and its two notes for the agent."""
+
+    line = agent07.LINES["loader"].format(count=3874, draws=26, complexes=149, smallest=10, largest=33)
+    assert line == (
+        "trajectories: 3,874 trajectories, 26 velocity draws for each of 149 molecular complexes of 10 "
+        "to 33 atoms; NCIA250 set of the NCI Atlas (Jan Řezáč and contributors, CC BY 4.0)"
+    )
+    assert agent07.LINES["note_velocities"].format(temperature=agent07.INITIAL_TEMPERATURE) == (
+        "note for your agent: each trajectory is one AtomicData with velocities already drawn at "
+        "50 K; do not draw them again"
+    )
+    assert agent07.LINES["note_simulation_id"].startswith("note for your agent: each trajectory carries")
+    assert not hasattr(agent07, "prepare_study") and "prepare_ncia_trajectories" in agent07.__all__
 
 
 def test_every_step_is_its_file_name_without_py():
@@ -127,7 +212,7 @@ relax_md_trace = torch.tensor([[30, 130], [75, 175]])
 
 
 def test_stage_changes_names_the_stages_by_the_trace(capsys):
-    agent07.show_stage_changes(stage_trace)
+    agent07.visualize_stage_changes(stage_trace)
     out = capsys.readouterr().out.splitlines()
     assert out[0].split() == ["trajectories", "3"]
     assert out[1].startswith("earliest switch, NVT to NVE") and out[1].endswith("after 120 MD steps")
@@ -135,7 +220,7 @@ def test_stage_changes_names_the_stages_by_the_trace(capsys):
     assert out[3].endswith("by 420 MD steps")
     assert "batch" not in "\n".join(out)
 
-    agent07.show_stage_changes(relax_md_trace)
+    agent07.visualize_stage_changes(relax_md_trace)
     out = capsys.readouterr().out
     assert "earliest switch, relaxation to MD" in out and "after 30 steps" in out
     assert "NVT" not in out and "MD steps" not in out
@@ -143,20 +228,20 @@ def test_stage_changes_names_the_stages_by_the_trace(capsys):
 
 def test_stage_changes_other_names(capsys):
     other = torch.tensor([[5, 9], [7, 9]])
-    agent07.show_stage_changes(other)
+    agent07.visualize_stage_changes(other)
     assert "first stage to second stage" in capsys.readouterr().out
-    agent07.show_stage_changes(other, stages=("relaxation", "MD"))
+    agent07.visualize_stage_changes(other, stages=("relaxation", "MD"))
     assert "relaxation to MD" in capsys.readouterr().out
 
 
 def test_stage_changes_marks_one_step_as_unexpected(capsys):
-    agent07.show_stage_changes(torch.tensor([[50, 90], [50, 80]]))
+    agent07.visualize_stage_changes(torch.tensor([[50, 90], [50, 80]]))
     assert "Unexpected" in capsys.readouterr().out
 
 
 def test_stage_changes_rejects_another_shape():
     with pytest.raises(ValueError, match="one row per trajectory and two columns"):
-        agent07.show_stage_changes(torch.zeros(4))
+        agent07.visualize_stage_changes(torch.zeros(4))
 
 
 def _batch(ids, atoms=6, **extra):
@@ -181,26 +266,26 @@ class _Store:
 
 
 def test_show_refill_counts(capsys):
-    table = agent07.show_refill(_Store(range(10), 4), [None] * 10)
+    table = agent07.visualize_refill(_Store(range(10), 4), [None] * 10)
     assert list(table.columns) == ["Finished", "Admitted inflight"]
     assert table.iloc[0].tolist() == [10, 4]
-    assert capsys.readouterr().out == ""
-    agent07.show_refill(_Store(range(10), 0), [None] * 10)
+    assert capsys.readouterr().out == "finished 10, admitted inflight 4\n"
+    agent07.visualize_refill(_Store(range(10), 0), [None] * 10)
     assert "Unexpected" in capsys.readouterr().out
-    table = agent07.show_refill([_batch(range(10))], [None] * 10)
+    table = agent07.visualize_refill([_batch(range(10))], [None] * 10)
     assert table.iloc[0].tolist() == [10, "not recorded"]
 
 
 def test_show_staged(capsys):
-    table = agent07.show_staged([_batch(range(5)), _batch(range(5, 10))], [None] * 10)
+    table = agent07.visualize_staged([_batch(range(5)), _batch(range(5, 10))], [None] * 10)
     assert table.iloc[0].tolist() == [2, 10, 10]
-    assert capsys.readouterr().out == ""
-    agent07.show_staged([_batch(range(5))], [None] * 10)
+    assert capsys.readouterr().out == "groups 2, finished 10 of 10\n"
+    agent07.visualize_staged([_batch(range(5))], [None] * 10)
     assert "5 of 10" in capsys.readouterr().out
 
 
 def test_compare_routes(capsys):
-    table = agent07.compare_routes(
+    table = agent07.visualize_routes(
         staged=([_batch(range(5)), _batch(range(5, 10))], 30.04),
         fused=([_batch(range(10))], 20.0),
         inflight=(_Store(range(10), 6), 10.0),
@@ -210,16 +295,16 @@ def test_compare_routes(capsys):
     assert table["Finished"].tolist() == [10, 10, 10]
     assert table["Admitted inflight"].tolist() == [0, 0, 6]
     assert table["Elapsed [s]"].tolist() == [30.0, 20.0, 10.0]
-    assert capsys.readouterr().out == ""
+    assert capsys.readouterr().out == "staged_seconds 30.0 s, fused_seconds 20.0 s, inflight_seconds 10.0 s\n"
 
 
 def test_tables_show_without_the_index_column():
     """The tables of the views show without a 0, 1, 2 index column."""
 
     tables = [
-        agent07.show_refill(_Store(range(3), 1), [None] * 3),
-        agent07.show_staged([_batch(range(3))], [None] * 3),
-        agent07.compare_routes(staged=([_batch(range(3))], 1.0), fused=([_batch(range(3))], 1.0),
+        agent07.visualize_refill(_Store(range(3), 1), [None] * 3),
+        agent07.visualize_staged([_batch(range(3))], [None] * 3),
+        agent07.visualize_routes(staged=([_batch(range(3))], 1.0), fused=([_batch(range(3))], 1.0),
                                inflight=(_Store(range(3), 1), 1.0)),
     ]
     for table in tables:
@@ -229,7 +314,7 @@ def test_tables_show_without_the_index_column():
 
 
 def test_compare_routes_marks_unexpected(capsys):
-    agent07.compare_routes(
+    agent07.visualize_routes(
         staged=([_batch(range(9))], 1.0), fused=([_batch(range(10))], 1.0), inflight=(_Store(range(10), 0), 1.0)
     )
     out = capsys.readouterr().out
@@ -238,7 +323,7 @@ def test_compare_routes_marks_unexpected(capsys):
 
 def test_views_reject_a_count_in_place_of_batches():
     with pytest.raises(TypeError, match="finished batches of a route"):
-        agent07.compare_routes(staged=(7, 1.0), fused=(7, 1.0), inflight=(_Store(range(3), 1), 1.0))
+        agent07.visualize_routes(staged=(7, 1.0), fused=(7, 1.0), inflight=(_Store(range(3), 1), 1.0))
 
 
 # ---------------------------------------------------------------------------
@@ -269,7 +354,7 @@ def test_store_works_on_cpu_and_counts_late_entries():
     assert store.admitted_inflight == 3
     assert store.occupancy == [(3, 9), (3, 9), (2, 6)]
     assert sorted(store.read().simulation_id.reshape(-1).tolist()) == [0, 1, 2, 3, 4, 5]
-    table = agent07.show_refill(store, [None] * 6)
+    table = agent07.visualize_refill(store, [None] * 6)
     assert table.iloc[0].tolist() == [6, 3]
     store.zero()
     assert len(store) == 0 and store.admitted_inflight is None and store.occupancy == []
@@ -613,5 +698,24 @@ def test_main(monkeypatch, capsys):
 def test_every_line_is_in_one_place():
     """Lines a learner or an agent reads live in LINES of the two modules."""
 
-    for module in (agent07, agent07_check):
-        assert all(isinstance(v, str) and v for v in module.LINES.values())
+    for lines in (agent07.LINES, agent07_check.LINES, visualize07._LINES):
+        assert all(isinstance(v, str) and v for v in lines.values())
+
+
+def test_validated_sections_carry_the_notebook_headings():
+    """Each section of the validated file has the heading of its step in the notebook."""
+
+    sections = re.findall(r"^## (.+)$", (_NOTEBOOK_DIR / "data" / "agent07" / "validated-results.md").read_text(), flags=re.M)
+    text = "\n".join("".join(c["source"]) for c in _cells() if c["cell_type"] == "markdown")
+    assert sections == ["🧪 Try it: fuse NVT and NVE", "🧪 Try it: refill the batch", "🧪 Try it: run it in stages",
+                        "3. Compare the three routes", "🧪 Try it: relax, then MD"]
+    for heading in sections:
+        assert f"#### {heading}\n" in text or f">{heading}</h2>" in text, heading
+
+
+def test_explore_more_has_four_boxes():
+    cell = next("".join(c["source"]) for c in _cells() if c["id"] == "a07-26")
+    assert re.findall(r'<b><a href="[^"]+">([^<]+)</a></b>', cell) == [
+        "Three stages", "Toolkit's own stores", "Your own stopping rule", "Stages in one loop"]
+    assert "How <code>FusedStage</code> runs several stages on one batch." in cell
+    assert "docs/userguide/dynamics.md#multi-stage-pipelines-with-fusedstage" in cell

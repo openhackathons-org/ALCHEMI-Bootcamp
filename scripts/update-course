@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Bring a running course copy up to date with a newer commit without touching the learner's work.
+# Usage: scripts/update-course [ref]      (default: origin/<current branch>)
+#
+# For every file that differs between the checkout and the new commit:
+#   - unchanged by the learner: replaced by the new version;
+#   - changed by the learner: left as it is; the new version is written beside it as NAME.updated.EXT;
+#   - new in the commit: added.
+# Files the commit deletes are left in place. Run it again at any time; it only acts on differences.
+
+set -euo pipefail
+
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "${repo}"
+branch="$(git rev-parse --abbrev-ref HEAD)"
+git fetch --quiet origin
+target="${1:-origin/${branch}}"
+git rev-parse --verify --quiet "${target}^{commit}" >/dev/null || { echo "Unknown ref: ${target}" >&2; exit 2; }
+
+# The commit this copy was last brought to (kept inside .git); the checkout itself at first.
+state="$(git rev-parse --git-path alchemi-course-base)"
+base="$(cat "${state}" 2>/dev/null || git rev-parse HEAD)"
+
+updated=0 added=0 beside=0
+while IFS= read -r path; do
+    new_blob="$(git rev-parse "${target}:${path}")"
+    if [[ ! -e "${path}" ]]; then
+        mkdir -p "$(dirname "${path}")"
+        git show "${target}:${path}" > "${path}"
+        echo "added    ${path}"; added=$((added + 1)); continue
+    fi
+    current_blob="$(git hash-object "${path}")"
+    [[ "${current_blob}" == "${new_blob}" ]] && continue
+    base_blob="$(git rev-parse --quiet --verify "${base}:${path}" || true)"
+    if [[ "${current_blob}" == "${base_blob}" ]]; then
+        git show "${target}:${path}" > "${path}"
+        [[ "$(git ls-tree "${target}" -- "${path}" | cut -c1-6)" == 100755 ]] && chmod +x "${path}"
+        echo "updated  ${path}"; updated=$((updated + 1))
+    else
+        stem="${path%.*}"; ext="${path##*.}"
+        [[ "${stem}" == "${path}" ]] && side="${path}.updated" || side="${stem}.updated.${ext}"
+        git show "${target}:${path}" > "${side}"
+        echo "kept     ${path} (your changes); new version in ${side}"; beside=$((beside + 1))
+    fi
+done < <(git diff --name-only --diff-filter=AMR "${base}" "${target}")
+git rev-parse "${target}" > "${state}"
+
+echo "Course files: ${updated} updated, ${added} added, ${beside} kept with the new version beside them."
+echo "Reload open notebooks in JupyterLab to see updates."

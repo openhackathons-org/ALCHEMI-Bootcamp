@@ -1,7 +1,7 @@
 # Agent 01 default molecule
 
 `caffeine.xyz` is the saved default for "Your first prompt" in
-`alchemi-agent-01-meet-your-agent.ipynb`. `helpers.load_default_molecule()`
+`alchemi-agent-01-meet-your-agent.ipynb`. `helpers.load_caffeine()`
 (`helpers/agent01.py`) returns it as an ASE `Atoms` object.
 
 | | |

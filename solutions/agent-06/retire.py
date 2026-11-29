@@ -8,7 +8,7 @@ from nvalchemi.dynamics.sinks import HostMemory
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 save_every = 10        # steps between saved frames and between checks, as in the plain run
-contact_limit = 3.7    # Å: read off the plot of section 2; a complex is retired once its nearest A-B contact is above this
+contact_limit = 3.5    # Å: read off the plot of section 2; a complex is retired once its nearest A-B contact is above this
 
 
 class RetireHook:
@@ -59,7 +59,7 @@ retire_md = NVTLangevin(
     dt=run_settings["dt"],
     temperature=run_settings["temperature"],
     friction=run_settings["friction"],
-    random_seed=0,
+    random_seed=run_settings["seed"],
     n_steps=run_settings["n_steps"],
     device_type=device.type,
 )

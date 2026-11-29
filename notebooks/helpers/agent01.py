@@ -4,8 +4,9 @@
 """Helper interface used by Agent 01, Meet your agent.
 
 The notebook's setup cell calls ``configure_tutorial()``, ``make_work_dir()`` and
-``show_session()``; its result cell calls ``show_first_result()``.
-``load_default_molecule()`` returns the saved default for "Your first prompt"
+``show_session()``; the results cell calls ``visualize_molecule()`` (from
+``helpers/visualize/agent01.py``); the step's own code prints the energy.
+``load_caffeine()`` returns the saved default for "Your first prompt"
 (caffeine, ``data/agent01/caffeine.xyz``). The step check
 is ``python -m helpers.agent01 check <step>``, run from ``notebooks/``; its
 contract and messages are in ``agent01_check``.
@@ -13,28 +14,34 @@ contract and messages are in ``agent01_check``.
 
 from __future__ import annotations
 
-import warnings
 from pathlib import Path
 from typing import Any
 
 from ase import Atoms
 
 from .common import configure_tutorial as _configure_course
+from .visualize.agent01 import visualize_molecule
 
 __all__ = [
     "as_atoms",
     "as_energy",
     "configure_tutorial",
-    "load_default_molecule",
+    "load_caffeine",
     "make_work_dir",
-    "show_first_result",
     "show_session",
+    "visualize_molecule",
 ]
 
 WORK_DIR = Path(__file__).resolve().parents[1] / "agent01_work"
 DATA_DIR = Path(__file__).resolve().parents[1] / "data" / "agent01"
+GUIDE = Path(__file__).resolve().parents[1] / "AGENT-GUIDE.md"
+SESSION_LINES = (
+    "notebook    notebooks/alchemi-agent-01-meet-your-agent.ipynb",
+    "helpers     from helpers import agent01 as helpers",
+    "work in     notebooks/agent01_work/",
+)
 DEFAULT_MOLECULE = "caffeine"
-DEFAULT_ENERGY_EV = -18517.4883  # AIMNet2Wrapper as Toolkit ships it, on the saved caffeine (data/agent01/README.md)
+DEFAULT_ENERGY_EV = -18517.4883  # AIMNet2Wrapper as Toolkit ships it, on the saved caffeine (data/agent01/validated-results.md)
 
 
 def make_work_dir() -> Path:
@@ -57,23 +64,55 @@ def configure_tutorial() -> None:
     _configure_course()
 
 
+def _in_kernel() -> bool:
+    """True inside a Jupyter kernel, where a Markdown display renders."""
+
+    try:
+        from IPython import get_ipython
+    except ImportError:
+        return False
+    shell = get_ipython()
+    return shell is not None and getattr(shell, "kernel", None) is not None
+
+
 def show_session() -> None:
-    """Print what the learner gives their agent at the start of the session."""
+    """Show the agent guide (``notebooks/AGENT-GUIDE.md``) once, then print this lesson's three lines.
 
-    print(
-        "Give these to your agent when you start the session:\n"
-        "  notebook    notebooks/alchemi-agent-01-meet-your-agent.ipynb\n"
-        "  helpers     from helpers import agent01 as helpers\n"
-        "  skills      nvalchemi-toolkit; prompt-check (skills/prompt-check/SKILL.md)\n"
-        "  work in     notebooks/agent01_work/\n"
-        "  check with  python -m helpers.agent01 check <step>\n"
-        "  each file   runs in a notebook cell (%load), after the earlier files\n"
-        "  always      run the check from notebooks/ after you write a file, and fix\n              what it reports; <step> is the file name without .py"
-    )
+    Inside a notebook kernel the guide is a rendered Markdown display; in a
+    script it is printed as plain text.
+    """
+
+    guide = GUIDE.read_text()
+    if _in_kernel():
+        from IPython.display import Markdown, display
+
+        display(Markdown(guide))
+    else:
+        print(guide.rstrip("\n"))
+        print()
+    print("\n".join(SESSION_LINES))
 
 
-def load_default_molecule() -> Atoms:
-    """A saved molecule for "Your first prompt": caffeine, 24 atoms, neutral, as ASE ``Atoms``."""
+LOADER_LINES = (
+    "caffeine: one molecule, 24 atoms (C8H10N4O2), built with RDKit from its SMILES string",
+    'note for your agent: the molecule is neutral; its total charge is in atoms.info["charge"]',
+)
+
+
+def load_caffeine() -> Atoms:
+    """The default molecule for "Your first prompt", as ASE ``Atoms``.
+
+    caffeine: one molecule, 24 atoms (C8H10N4O2), built with RDKit from its SMILES string
+    note for your agent: the molecule is neutral; its total charge is in atoms.info["charge"]
+    """
+
+    atoms = _read_caffeine()
+    print("\n".join(LOADER_LINES))
+    return atoms
+
+
+def _read_caffeine() -> Atoms:
+    """The saved caffeine, read without printing; the step check uses this call."""
 
     from ase.io import read
 
@@ -101,22 +140,6 @@ def as_energy(value: Any) -> float:
     if hasattr(value, "reshape"):
         value = value.reshape(-1)[0]
     return float(value)
-
-
-def show_first_result(my_molecule: Any, my_energy: Any) -> None:
-    """Show the learner's molecule as a rotatable 3D view, and its energy in eV."""
-
-    from IPython.display import HTML, Markdown, display
-
-    from . import viewers, viewers_three
-
-    atoms = as_atoms(my_molecule)
-    payload = viewers._structure_payload(atoms)
-    item = {"display_name": payload["formula"], **payload}
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", UserWarning)  # IPython suggests IFrame for the viewer's srcdoc
-        display(HTML(viewers_three._card_iframe(viewers_three._structure_data(item, atoms), height=220)))
-    display(Markdown(f"**Energy:** {as_energy(my_energy):.4f} eV"))
 
 
 if __name__ == "__main__":

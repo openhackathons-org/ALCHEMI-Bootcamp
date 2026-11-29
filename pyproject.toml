@@ -30,6 +30,13 @@ kernel = [
 lab = [
     "jupyterlab>=4,<5",
 ]
+mcp = [
+    "jupyter-server-mcp==0.3.0",
+    "jupyter-ai-tools==0.7.0",
+    "jupyterlab-commands-toolkit==0.2.0",
+    "jupyter-collaboration==5.0.4",
+    "fastmcp==3.4.11",
+]
 test = [
     "packaging>=26,<27",
     "pytest>=8,<9",

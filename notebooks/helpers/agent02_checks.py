@@ -22,7 +22,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .agent02_text import (
-    PROVISIONAL_BUILD_ROUTES_REPLACES_OWN_BATCH,
     PROVISIONAL_N_STRUCTURES,
     PROVISIONAL_UNEXPECTED_ORDER_PASSES,
     line,
@@ -64,14 +63,11 @@ STEPS: dict[str, Step] = {
     "build_routes": Step("build_routes.py", ("build_table",), after=("atomic_data", "batch")),
     "model_call": Step("model_call.py", ("aimnet_model", "energy", "forces"), after=("atomic_data", "batch")),
     "zarr_roundtrip": Step("zarr_roundtrip.py", ("store_path", "loaded_batch"), after=("atomic_data", "batch", "model_call")),
-    "own_batch": Step("own_batch.py", ("own_batch", "own_energy", "own_forces", "own_store"), after=("atomic_data", "batch", "model_call", "zarr_roundtrip")),
 }
 
 # The steps of the notebook, in file order: a learner may name a step by its number, and the line for an
-# unknown step lists them. While build_routes takes the place of own_batch (the switch in agent02_text.py),
-# the six numbered steps end with zarr_roundtrip; otherwise all seven are numbered.
-# own_batch keeps its check either way and can be run by name.
-NUMBERED_STEPS = tuple(name for name in STEPS if not (PROVISIONAL_BUILD_ROUTES_REPLACES_OWN_BATCH and name == "own_batch"))
+# unknown step lists them.
+NUMBERED_STEPS = tuple(STEPS)
 
 
 def _counts(batch) -> list[int]:
@@ -355,21 +351,6 @@ def _check_zarr_roundtrip(ns: dict, add) -> None:
         add("loaded_differs", name=name)
 
 
-def _check_own_batch(ns: dict, add) -> None:
-    from nvalchemi.data import Batch
-
-    own, energy, forces, store = ns["own_batch"], ns["own_energy"], ns["own_forces"], ns["own_store"]
-    if not isinstance(own, Batch):
-        add("own_batch_type", type=type(own).__name__)
-        return
-    _check_tensors(add, (("own_energy", energy, (own.num_graphs, 1)), ("own_forces", forces, (own.num_nodes, 3))), "own_batch")
-    stored = _structures_in_store(store)
-    if stored is None:
-        add("store_path_missing", name="own_store", path=store)
-    elif stored != own.num_graphs:
-        add("store_count_own", n=stored, m=own.num_graphs)
-
-
 _CONTENT_CHECKS = {
     "atomic_data": _check_atomic_data,
     "batch": _check_batch,
@@ -377,7 +358,6 @@ _CONTENT_CHECKS = {
     "build_routes": _check_build_routes,
     "model_call": _check_model_call,
     "zarr_roundtrip": _check_zarr_roundtrip,
-    "own_batch": _check_own_batch,
 }
 
 
@@ -464,7 +444,22 @@ def resolve_step(name: str) -> str:
 
 
 def run_check(step: str, root: Path | None = None) -> int:
-    """Run one step check; print the problems; return 0 when there are none (a note does not fail the step)."""
+    """Run one step check; print the problems; return 0 when there are none (a note does not fail the step).
+
+    The check's own loader calls print nothing; the helper module prints again once the check returns.
+    """
+
+    from . import agent02
+
+    quiet = agent02._QUIET
+    try:
+        return _run_check(step, root)
+    finally:
+        agent02._QUIET = quiet
+        sys.modules.get("helpers.agent02", agent02)._QUIET = quiet
+
+
+def _run_check(step: str, root: Path | None = None) -> int:
 
     step = resolve_step(step)
     if step not in STEPS:
@@ -475,6 +470,7 @@ def run_check(step: str, root: Path | None = None) -> int:
     sys.path.insert(0, str(root))
     ns: dict = {"__name__": "__main__"}
     exec(SETUP, ns)
+    ns["helpers"]._QUIET = True  # the check's own loader calls print nothing
     problems: list[str] = []
     failure = _run_earlier_files(step, ns, work, problems)
     if failure is not None:

@@ -9,8 +9,12 @@ angles in degrees), `charge` (0) and `grid_points` (144). Five of the 144 grid
 points are dropped because two atoms come closer than 0.7 Å.
 
 Loader: `helpers.agent04.load_dipeptide_grid()` reads this file (`n=12`), and
-prints "dipeptide grid: 139 of 144 starts kept (5 with clashing atoms
-dropped)".
+prints:
+
+```text
+load_dipeptide_grid: 139 starting conformers of alanine dipeptide, 22 atoms each, on a 12 by 12 grid of the backbone angles phi and psi (5 starts with clashing atoms dropped); built with RDKit and ASE
+note for your agent: keep the loader's order in relaxed_conformers and conformer_energy; the map pairs each start with its end by index
+```
 
 Source: generated, not downloaded. RDKit builds the all-trans molecule
 `CC(=O)N[C@@H](C)C(=O)NC` from its SMILES with a fixed-seed embedding (seed
@@ -42,3 +46,16 @@ The default of "Try it: compose a model without D3" is the 90 scan structures
 of `helpers.load_nci_scans()`. They are read from
 `notebooks/data/nci_atlas/nci-atlas-curves.csv.gz` (NCI Atlas, CC BY 4.0, see
 `notebooks/data/nci_atlas/README.md`); no second copy is saved here.
+The loader prints:
+
+```text
+load_nci_scans: three molecular pairs at ten separations, each point as the pair AB and the molecules A and B; 90 structures of 4 to 25 atoms; NCI Atlas (J. Řezáč and contributors, CC BY 4.0)
+note for your agent: the total charge of each structure (0 or -1) is in atoms.info["charge"]; keep it when you build the batch
+note for your agent: keep the loader's order; scan_labels points into it by index
+note for your agent: the reference interaction energies are in scan_labels[i]['ref_ccsd_t_cbs'], kcal/mol
+```
+
+## Validated results
+
+`validated-results.md` holds the values of the course's own run of the
+lesson on the default data, one section per step.

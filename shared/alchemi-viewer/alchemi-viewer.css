@@ -34,6 +34,7 @@
 .av-head strong { font-weight: 700; line-height: 1.25; min-width: 0; overflow-wrap: anywhere; }   /* names show in full: wrap, never cut */
 /* in the player the panels line up across cards, so every header keeps room for two lines */
 .av-player .av-head { flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 2px; min-height: 4.7em; }   /* name gets the full width, atom count below */
+.av-player.av-no-count .av-head { min-height: 0; }   /* items without an atom count: the name alone, no second line */
 .av-head .av-muted { white-space: nowrap; flex-shrink: 0; }
 .av-muted { color: var(--av-mute); font-size: 12px; }
 .av-readout { margin: 6px 2px 0; font-size: 13px; font-variant-numeric: tabular-nums; }

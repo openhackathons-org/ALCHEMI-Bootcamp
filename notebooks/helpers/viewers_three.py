@@ -105,6 +105,149 @@ def _card_iframe(structure: Mapping[str, Any], *, height: int) -> str:
     )
 
 
+# The measuring view (one molecule, atoms picked by a click): card, hint, status line, Clear.
+_MOLECULE_CSS = (
+    ".m04{border:1px solid var(--av-rule);border-radius:10px;padding:8px}"
+    ".m04 .av-head{margin-bottom:2px}.m04-hint{margin:0 2px 8px}"
+    ".m04-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin:8px 2px 0}"
+    ".m04-detail{min-height:20px;font-size:13px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}"
+    ".m04 .m04-foot .av-btn{width:auto;margin:0;padding:6px 12px}"
+)
+
+# One atom: highlight and "C · row 0"; two: dashed line and distance; three: angle at the
+# middle atom; a fourth click starts again. Rows count from 0. Texts as in viewers.show_molecule.
+_MOLECULE_PICK = r"""
+(function(){var S=__S__,NUM=__NUM__,H=__H__,root=document.getElementById('root'),detail=root.querySelector('[data-atom-detail]'),
+clear=root.querySelector('[data-clear-measurement]'),P=S.positions,sel=[],marks={atoms:[],lines:[],labels:[]},view=null;
+var MSG='Select 1 atom to inspect, 2 for a distance, or 3 for an angle.';
+var dist=function(a,b){return Math.hypot(P[a][0]-P[b][0],P[a][1]-P[b][1],P[a][2]-P[b][2]);};
+var show=function(){if(view)view.setMarks(sel.length?marks:null);};
+var reset=function(msg){sel=[];marks={atoms:[],lines:[],labels:[]};detail.textContent=msg===undefined?MSG:msg;clear.disabled=true;show();};
+clear.addEventListener('click',function(){reset();});
+var pick=function(i,s){view=s;
+ if(sel.length===3)reset('');
+ if(sel.indexOf(i)>=0){detail.textContent='Row '+i+' is already selected. Choose a different atom.';return;}
+ sel.push(i);marks.atoms.push(i);marks.labels.push({text:S.symbols[i]+' · row '+i,at:[i],dy:-20,kind:'atom'});clear.disabled=false;
+ if(sel.length===1){detail.textContent='Selected row '+i+' · '+S.symbols[i]+' · atomic number '+NUM[S.symbols[i]]+'. Select a second atom for a distance.';}
+ else if(sel.length===2){var a=sel[0],b=sel[1],v=dist(a,b);marks.lines.push([a,b]);marks.labels.push({text:v.toFixed(3)+' Å',at:[a,b],kind:'measure'});
+  detail.textContent='Distance rows '+a+'–'+b+': '+v.toFixed(3)+' Å. Select a third atom; row '+b+' will be the angle vertex.';}
+ else{var a=sel[0],v=sel[1],c=sel[2],u=[0,1,2].map(function(k){return P[a][k]-P[v][k];}),w=[0,1,2].map(function(k){return P[c][k]-P[v][k];}),
+  cs=Math.max(-1,Math.min(1,(u[0]*w[0]+u[1]*w[1]+u[2]*w[2])/(Math.hypot.apply(null,u)*Math.hypot.apply(null,w)))),ang=Math.acos(cs)*180/Math.PI;
+  marks.lines.push([v,c]);marks.labels.push({text:ang.toFixed(1)+'°',at:[v],dy:24,kind:'measure'});
+  detail.textContent='Angle rows '+a+'–'+v+'–'+c+': '+ang.toFixed(1)+'° · row '+v+' is the vertex. Click another atom to start again.';}
+ show();};
+view=AlchemiViewer.mountStructure(document.getElementById('m04-view'),S,{height:H,theme:'light',pickable:true,on_pick:pick});})();
+"""
+
+
+def _molecule_iframe(atoms: Atoms, *, height: int) -> str:
+    """Return the notebook iframe of one molecule with atom picking and measurements."""
+
+    from ase.data import atomic_numbers
+
+    formula = viewers._tutorial_formula(atoms)
+    symbols = atoms.get_chemical_symbols()
+    structure = {
+        "name": formula,
+        "formula": formula,
+        "atom_count": len(atoms),
+        "symbols": symbols,
+        "positions": _rounded(atoms.positions, 6),
+        "periodic": bool(np.asarray(atoms.pbc).any()),
+        "cell": _cell_of(atoms),
+        "cell_edges": _edges_of(atoms),
+    }
+    numbers = {symbol: int(atomic_numbers[symbol]) for symbol in sorted(set(symbols))}
+    label = escape(formula, quote=True)
+    body = (
+        f"<style>{_MOLECULE_CSS}</style><div id='root'>"
+        f"<div class='av-structure av-light m04' aria-label='Interactive structure viewer for {label}'>"
+        f"<div class='av-head'><strong>{escape(formula)}</strong>"
+        f"<span class='av-muted'>{len(atoms)} atoms</span></div>"
+        "<div class='av-muted m04-hint'>Drag to rotate · scroll to zoom · select up to 3 atoms</div>"
+        "<div id='m04-view'></div>"
+        "<div class='m04-foot'><div class='m04-detail' data-atom-detail role='status' aria-live='polite'>"
+        "Select 1 atom to inspect, 2 for a distance, or 3 for an angle.</div>"
+        "<button type='button' class='av-btn' data-clear-measurement disabled>Clear</button></div></div></div>"
+    )
+    mount = (
+        _MOLECULE_PICK.replace("__S__", _json_for_script(structure))
+        .replace("__NUM__", _json_for_script(numbers))
+        .replace("__H__", str(int(height)))
+        + _THEME_TO_BODY
+        + _AUTO_HEIGHT
+    )
+    document = _viewer_document(body, mount)
+    return (
+        f'<iframe title="Interactive structure viewer for {label}" '
+        f'srcdoc="{escape(document, quote=True)}" style="display:block;width:100%;'
+        f'max-width:{viewers._MAX_WIDTH}px;height:{int(height) + 120}px;border:0;'
+        'background:transparent;" loading="eager"></iframe>'
+    )
+
+
+def show_molecule_three(atoms: Atoms, *, height: int = viewers._VIEWER_HEIGHT) -> Any:
+    """Return a rotatable view of one structure in which atoms can be picked and measured.
+
+    The three.js counterpart of ``viewers.show_molecule``: the same header, hint,
+    status texts and Clear button; one atom shows its row and element, two a
+    distance in Å, three the angle at the middle atom. Without a runtime (for
+    example on GitHub) the "Runtime required" note shows instead.
+    """
+
+    root_id = f"alchemi-molecule-{uuid4().hex}"
+    markup = f"""
+<div id="{root_id}" aria-label="Interactive structure viewer for {escape(viewers._tutorial_formula(atoms), quote=True)}" style="max-width:none">
+  {viewers._common_css(root_id)}
+  <style>#{root_id}{{background:transparent;color:inherit;border:0}}</style>
+  <div data-static-fallback>
+    {viewers.runtime_required_notice()}
+  </div>
+  <div data-interactive>
+    {_molecule_iframe(atoms, height=height)}
+  </div>
+</div>
+<script>(function(){{
+const root=document.getElementById('{root_id}');
+if(root&&root.querySelector('iframe'))root.classList.add('is-live');
+}})();</script>
+"""
+    return viewers._html(markup)
+
+
+_SINGLE_HEIGHT = 420  # px; views of 260 px and taller turn slowly on their own (alchemi-viewer.js)
+
+
+def show_structure_three(atoms: Atoms, *, height: int = _SINGLE_HEIGHT) -> Any:
+    """Return one large rotatable view of a structure that turns slowly.
+
+    The single-structure view of Agent lessons 01 and 02. Drag to rotate,
+    scroll to zoom; the slow turn pauses while dragging. Without a runtime
+    (for example on GitHub) the "Runtime required" note shows instead.
+    """
+
+    payload = viewers._structure_payload(atoms)
+    structure = _structure_data({"display_name": payload["formula"], **payload}, atoms)
+    root_id = f"alchemi-structure-{uuid4().hex}"
+    markup = f"""
+<div id="{root_id}" aria-label="Interactive 3D structure: {escape(str(structure["name"]), quote=True)}">
+  {viewers._common_css(root_id)}
+  <style>#{root_id}{{background:transparent;color:inherit;border:0}}</style>
+  <div data-static-fallback>
+    {viewers.runtime_required_notice()}
+  </div>
+  <div data-interactive>
+    {_card_iframe(structure, height=int(height))}
+  </div>
+</div>
+<script>(function(){{
+const root=document.getElementById('{root_id}');
+if(root&&root.querySelector('iframe'))root.classList.add('is-live');
+}})();</script>
+"""
+    return viewers._html(markup)
+
+
 def _rounded(values: Any, decimals: int = 4) -> list[Any]:
     return np.round(np.asarray(values, dtype=float), decimals).tolist()
 

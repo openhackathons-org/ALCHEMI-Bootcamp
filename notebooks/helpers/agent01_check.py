@@ -161,10 +161,10 @@ def _is_default_molecule(molecule) -> bool:
 
     import numpy as np
 
-    from .agent01 import as_atoms, load_default_molecule
+    from .agent01 import _read_caffeine, as_atoms
 
     try:
-        atoms, default = as_atoms(molecule), load_default_molecule()
+        atoms, default = as_atoms(molecule), _read_caffeine()  # load_caffeine() without its printed lines
     except Exception:
         return False
     if list(atoms.get_atomic_numbers()) != list(default.get_atomic_numbers()):

@@ -15,7 +15,7 @@ course GPU and on CPU. The learner picks their own molecule, so their file and
 their number differ.
 
 `first_prompt_default.py` takes the saved default instead,
-`helpers.load_default_molecule()` (caffeine, `notebooks/data/agent01/caffeine.xyz`,
+`helpers.load_caffeine()` (caffeine, `notebooks/data/agent01/caffeine.xyz`,
 the same geometry recipe), and gives the same energy, -18517.4883 eV on CPU.
 
 To check either, copy it to `notebooks/agent01_work/first_prompt.py` and run,
@@ -24,6 +24,3 @@ from `notebooks/`:
     python -m helpers.agent01 check first_prompt
 
 It prints `first_prompt: OK (2 names)`.
-
-"Check your prompt" has no file: the agent answers the weak prompt with what is
-missing and writes no code.

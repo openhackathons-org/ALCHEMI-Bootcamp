@@ -32,6 +32,7 @@ from helpers import agent09_views as views
 CUT = _NOTEBOOK_DIR / "data" / "agent09" / "sic-tgap" / "cut"
 SOLUTIONS = _NOTEBOOK_DIR.parent / "solutions" / "agent-09"
 NOTEBOOK = _NOTEBOOK_DIR.parent / helpers.NOTEBOOK
+ANALYSIS_PLACEHOLDER = "*Your agent writes its analysis here. Without MCP, paste it from the chat.*"
 
 
 @pytest.fixture(autouse=True)
@@ -57,14 +58,35 @@ def test_setup_cell_is_ten_lines_and_names_every_budget():
     assert budget_line.split("=")[0].replace(" ", "").split(",") == list(helpers.BUDGET_NAMES)
     assert "120, 16, 400, 1500, 800" in budget_line
     assert any(line.startswith("starts, test_starts = helpers.load_starts(n_replicas)") for line in lines)
+    assert "show_session" not in helpers.SETUP_CELL  # the agent guide is not shown in the notebook
 
 
-def test_show_session_text(capsys):
+LESSON_LINES_OUT = (
+    "notebook    notebooks/alchemi-agent-09-small-batch-distilled.ipynb\n"
+    "helpers     from helpers import agent09 as helpers\n"
+    "work in     notebooks/agent09_work/\n"
+)
+
+
+def test_show_session_without_a_kernel_prints_the_guide_and_three_lesson_lines(capsys, monkeypatch):
+    shown = []
+    monkeypatch.setattr(helpers, "_in_kernel", lambda: False)
+    monkeypatch.setattr("IPython.display.display", lambda obj: shown.append(obj))
     helpers.show_session()
     out = capsys.readouterr().out
-    assert "from helpers import agent09 as helpers" in out
-    assert "python -m helpers.agent09 check <step>" in out
-    assert "notebooks/agent09_work/" in out
+    guide = (_NOTEBOOK_DIR / "AGENT-GUIDE.md").read_text(encoding="utf-8").rstrip("\n")
+    assert out == guide + "\n\n" + LESSON_LINES_OUT
+    assert not shown
+
+
+def test_show_session_in_a_kernel_shows_the_guide_once_as_markdown(capsys, monkeypatch):
+    shown = []
+    monkeypatch.setattr(helpers, "_in_kernel", lambda: True)
+    monkeypatch.setattr("IPython.display.display", lambda obj: shown.append(getattr(obj, "data", obj)))
+    helpers.show_session()
+    guide = (_NOTEBOOK_DIR / "AGENT-GUIDE.md").read_text(encoding="utf-8")
+    assert shown == [guide]
+    assert capsys.readouterr().out == LESSON_LINES_OUT
 
 
 def test_configure_tutorial_installs_the_torch_jit_filter():
@@ -124,10 +146,67 @@ def _notebook_code_cells() -> list[str]:
 
 
 def test_notebook_loads_the_same_steps():
-    """The notebook has one ``%load`` cell per step, in the order of the check."""
+    """The notebook has one solution cell per step, in the order of the check, with its ``%load`` line."""
 
-    loads = [re.fullmatch(r"%load agent09_work/(\w+\.py)", cell.strip()) for cell in _notebook_code_cells()]
+    pattern = r"# your agent writes this step here\n# without MCP: %load agent09_work/(\w+\.py)"
+    loads = [re.fullmatch(pattern, cell.strip()) for cell in _notebook_code_cells()]
     assert [m.group(1) for m in loads if m] == [s.file for s in check.STEPS.values()]
+
+
+RESULTS_CELL = "# Analyze results - placeholder for agentic output"  # one line; the agent fills the cell
+
+
+def test_each_step_has_one_results_cell_after_its_solution_cell():
+    code = _notebook_code_cells()
+    solutions = [i for i, cell in enumerate(code) if cell.startswith("# your agent writes this step here")]
+    assert len(solutions) == 5
+    for i in solutions:
+        assert code[i + 1] == RESULTS_CELL
+    assert sum(cell == RESULTS_CELL for cell in code) == 5
+    assert "helpers/visualize/" not in "".join(code)
+
+
+ASK_CELL = "🔍 Ask your agent to analyze the results."
+
+
+def test_an_ask_cell_sits_between_each_solution_cell_and_its_results_cell():
+    cells = json.loads(NOTEBOOK.read_text(encoding="utf-8"))["cells"]
+    asks = [i for i, cell in enumerate(cells) if "".join(cell["source"]) == ASK_CELL]
+    assert len(asks) == 5
+    for i in asks:
+        solution, ask, results = cells[i - 1], cells[i], cells[i + 1]
+        assert ask["cell_type"] == "markdown" and ask["id"] == solution["id"] + "-ask"
+        assert "".join(solution["source"]).startswith("# your agent writes this step here")
+        assert "".join(results["source"]) == RESULTS_CELL
+
+
+def test_task_cells_have_no_show_row_or_done_when_line():
+    cells = json.loads(NOTEBOOK.read_text(encoding="utf-8"))["cells"]
+    text = "\n".join("".join(cell["source"]) for cell in cells).replace(ASK_CELL, "")
+    for gone in ("| show |", "Done when", "Ask your agent", "prompt-check", "helpers.show_"):
+        assert gone not in text.replace("helpers.show_session()", ""), gone
+
+
+def test_result_helpers_are_visualize_functions_re_exported():
+    from helpers.visualize import agent09 as visualize
+
+    assert visualize.__all__ and all(name.startswith("visualize_") for name in visualize.__all__)
+    for name in visualize.__all__:
+        assert getattr(helpers, name) is getattr(visualize, name), name
+        doc = getattr(visualize, name).__doc__
+        assert "Takes " in doc and "Prints " in doc, name
+    old = [n for n in dir(helpers) if n.startswith(("show_", "plot_")) and n != "show_session"]
+    assert not old, old
+
+
+def test_notebook_text_holds_no_result_values():
+    cells = json.loads(NOTEBOOK.read_text(encoding="utf-8"))["cells"]
+    text = "\n".join("".join(cell["source"]) for cell in cells if cell["cell_type"] == "markdown")
+    text = re.sub(r"<[^>]*>", " ", text)  # markup holds colours such as rgba(127,127,127,0.35)
+    for value in ("63 meV", "0.46", "0.43", "0.35", "20 to 70", "20 times"):
+        assert value not in text, value
+    analyses = [c for c in cells if "".join(c["source"]) == ANALYSIS_PLACEHOLDER]
+    assert len(analyses) == 6
 
 
 def test_notebook_setup_cell_is_the_one_the_check_runs():
@@ -151,8 +230,11 @@ def test_cut_has_both_files_a_record_and_a_licence():
     assert "10.5281/zenodo.17182227" in (CUT.parent / "README.md").read_text()
 
 
-def test_starts_are_equilibrated_liquid_of_the_training_densities():
+def test_starts_are_equilibrated_liquid_of_the_training_densities(capsys):
     starts, test_starts = helpers.load_starts(16)
+    printed = capsys.readouterr().out.splitlines()
+    assert printed[0].startswith("starts, test_starts: 16 liquid SiC cells each, 216 atoms,")
+    assert [line.split(":")[0] for line in printed[1:]] == ["note for your agent"] * 2
     assert len(starts) == len(test_starts) == 16
     for atoms in [*starts, *test_starts]:
         assert len(atoms) == 216 and atoms.pbc.all() and atoms.get_chemical_formula() == "C108Si108"
@@ -217,6 +299,7 @@ def test_still_liquid_judges_only_long_runs_and_flags_atoms_that_stay_put(tmp_pa
     assert any("stopped moving apart" in reason for reason in long["reasons"])
     assert any("target temperature" in reason for reason in long["reasons"])
     assert "Unexpected" in views.stability_line(long)
+    assert " Still liquid per density: " in views.stability_line(long)
     assert "judged from 200 steps on" in views.stability_line(short)
 
 
@@ -234,6 +317,8 @@ def test_follows_teacher_reads_the_divergence_and_the_partial_peaks():
     pytest.importorskip("nvalchemi")
     same = helpers.follows_teacher(_rdf(1.85), _rdf(1.85), {"SiC": (_rdf(1.85), _rdf(1.85))})
     assert same["judged"] and same["follows"] and "follows the teacher's" in views.structure_line(same)
+    assert " Highest peak, teacher and student: all pairs " in views.structure_line(same)
+    assert "; Si-C " in views.structure_line(same)
     shifted = helpers.follows_teacher(_rdf(1.85), _rdf(1.85), {"SiSi": (_rdf(2.45), _rdf(2.75))})
     assert not shifted["follows"] and "highest Si-Si peak at 2.75 Å" in shifted["reasons"][0]
     apart = helpers.follows_teacher(_rdf(1.85), _rdf(2.95))
@@ -274,6 +359,10 @@ def test_errors_line_says_fell_or_unexpected():
     assert rose.startswith("Unexpected:") and "energy error rose" in rose
     student = views.errors_line(_rows((62.7, 0.463), (18.0, 0.354), (40.0, 0.41)), ["published", "finetuned", "student"])
     assert "between the fine-tuned model's 0.354 and the published model's 0.463" in student
+    below = views.errors_line(_rows((62.7, 0.463), (18.0, 0.354), (40.0, 0.30)), ["published", "finetuned", "student"])
+    above = views.errors_line(_rows((62.7, 0.463), (18.0, 0.354), (40.0, 0.50)), ["published", "finetuned", "student"])
+    for line in (below, above):
+        assert line.startswith("Unexpected") and "between" not in line
 
 
 def test_student_and_speed_lines():
@@ -428,14 +517,53 @@ def _mpa_0_weights() -> bool:
 
 
 @pytest.mark.skipif(not _mpa_0_weights(), reason="MACE-MPA-0 weights are not on this machine")
-def test_prepare_finetuning_scores_the_published_model_by_frame_kind(work, monkeypatch):
+def test_prepare_finetuning_scores_the_published_model_by_frame_kind(work, monkeypatch, capsys):
     import torch
 
     monkeypatch.setenv("ALCHEMI_AGENT09_SUBSET", "4,3")
     _, test_path, base = helpers.prepare_finetuning(torch.device("cpu"))
+    printed = capsys.readouterr().out.splitlines()
+    assert printed[0].startswith("train_path, test_path: 7 DFT frames of liquid, quenched and amorphous SiC")
+    assert [line.split(":")[0] for line in printed[1:]] == ["note for your agent"] * 2
     result = helpers.score(base, test_path)
     assert result["frames"] == 3 and result["atoms"] == 3 * 216
     rows = helpers.errors_by_kind(test_path, {"published": result})
     assert list(rows) == ["Melting run", "Equilibrated liquid", "Quench and amorphous", views.ALL_FRAMES]
     assert all(np.isfinite(r["published"]["energy"]) and r["published"]["force"] > 0 for r in rows.values())
     assert json.loads((work / "reference_energies_4_3.json").read_text())["rank"] == 1
+
+
+def test_visualize_loss_prints_the_first_middle_and_last_logged_loss(monkeypatch, capsys):
+    shown = []
+    monkeypatch.setattr("IPython.display.display", lambda obj: shown.append(getattr(obj, "data", obj)))
+    monkeypatch.setattr(views, "show", lambda figure, alt: None)
+    helpers.visualize_loss([(5, 2.0), (10, 1.0), (15, 0.5)])
+    assert shown[-1] == "First logged loss 2 (step 5), 1 at step 10, last logged loss 0.5 (step 15)."
+    assert capsys.readouterr().out == shown[-1] + "\n"  # the same line as plain text, for an agent reading the output
+    helpers.visualize_loss([(step, 1000.0 / step) for step in range(5, 1501, 5)])
+    assert shown[-1] == "First logged loss 200 (step 5), 5 at step 200, last logged loss 0.667 (step 1500)."
+
+
+def test_a_check_setup_prints_no_loader_or_session_lines(capsys, monkeypatch):
+    monkeypatch.setattr(helpers, "SETUP_CELL", "helpers_loaded = True\nprint('loader line')\n")
+    monkeypatch.setattr(check, "_helpers", lambda: helpers)
+    ns = check._setup_namespace()
+    captured = capsys.readouterr()
+    assert ns["helpers_loaded"] and "loader line" not in captured.out + captured.err
+
+
+def test_speed_line_gives_the_weights_of_both_models():
+    result = {"teacher_steps_per_s": 3.6, "student_steps_per_s": 96.0, "copies": 16,
+              "teacher_weights": 9063204, "student_weights": 34464}
+    assert views.speed_line(result).endswith(" The student has 34,464 weights, the teacher 9,063,204.")
+
+
+def test_visualize_store_line_lists_the_saved_fields(tmp_path, monkeypatch, capsys):
+    pytest.importorskip("nvalchemi")
+    path = _store(tmp_path / "s.zarr", snapshots=2, copies=2, jitter=0.05)
+    shown = []
+    monkeypatch.setattr("IPython.display.display", lambda obj: shown.append(getattr(obj, "data", obj)))
+    helpers.visualize_store(path)
+    _, rows = helpers.store_fields(path)
+    assert shown[0].endswith(" Saved fields: " + ", ".join(row[0] for row in rows) + ".")
+    assert capsys.readouterr().out.endswith("\n" + shown[0] + "\n")  # the store fixture's loader prints first

@@ -4,8 +4,6 @@ One prompt per step: a typical learner prompt, each given to a fresh mid-tier ag
 only the prompt, the session lines and the official `nvalchemi-toolkit` skill. The line under each
 prompt says what came back. Where the sample files beside this note come from is in `README.md`.
 
-The second relax prompt names four molecules of the learner's choosing, which the step leaves open.
-
 ## Example: wrap AceFF 2.0 (`aceff_wrapper`)
 
 The notebook prints this prompt:
@@ -28,34 +26,27 @@ Written from the step's sentences and table alone:
 
 ```text
 use the nvalchemi-toolkit skill
-- evaluate the molecule pairs (scan_batch) with aceff_model
+- evaluate the molecule pairs with aceff_model; the structures are in scan_structures
+- pack them into one batch first
 - write agent05_work/aceff_pairs.py
-- give me aceff_energy
+- give me scan_batch, aceff_energy
 ```
 
-Tried twice on a GPU (26 Nov 2026), once with the step check. Both passed; the sample is the file of the first.
+The prompt of 26 Nov 2026 took a ready `scan_batch` and was tried twice on a GPU, once with the
+step check; both passed. This prompt, for the loader that returns structures (28 Nov 2026), has
+not been tried by a fresh agent yet.
 
 ## Try it: relax a batch with the guest model (`aceff_relax`)
 
-Written from the step's sentences and table alone, with the saved default:
+Written from the step's sentences and table alone, with the default data:
 
 ```text
 use the nvalchemi-toolkit skill
-- relax a batch of molecules with aceff_model; take the molecules from helpers.load_molecules()
+- relax a batch of molecules with aceff_model; take the molecules from helpers.load_small_molecules()
 - write agent05_work/aceff_relax.py
 - give me relaxed_batch, relaxed_max_force, force_threshold
 ```
 
-Tried on a GPU with the step check (26 Nov 2026). Passed; the sample is its file with two print lines changed.
-
-With molecules of the learner's own:
-
-```text
-use the nvalchemi-toolkit skill
-- relax a batch of molecules with aceff_model, the model i wrapped
-- molecules of my own: ibuprofen, glycine, toluene and urea, built from smiles, all neutral
-- write agent05_work/aceff_relax.py
-- give me relaxed_batch, relaxed_max_force, force_threshold
-```
-
-Tried on a CPU with the step check (26 Nov 2026). Passed, with the note for ibuprofen (33 atoms).
+The same prompt with `helpers.load_molecules()` was tried on a GPU with the step check
+(26 Nov 2026) and passed; the sample is its file with two print lines changed and the loader
+renamed (28 Nov 2026).

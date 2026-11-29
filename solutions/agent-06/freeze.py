@@ -29,7 +29,7 @@ frozen_md = NVTLangevin(
     dt=run_settings["dt"],
     temperature=run_settings["temperature"],
     friction=run_settings["friction"],
-    random_seed=0,
+    random_seed=run_settings["seed"],
     n_steps=run_settings["n_steps"],
     device_type=device.type,
 )

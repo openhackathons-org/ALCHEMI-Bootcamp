@@ -355,3 +355,14 @@ echo "Parallel jobs: assets-runtime=${assets_runtime_seconds}s widgets=${widgets
 echo "Runtime disk use: ${runtime_kib} KiB"
 echo "Setup logs: ${job_root}"
 echo "Ready record: ${ready_file}"
+
+# Agentic layer (JupyterLab with MCP, Claude Code, Codex, skills). ALCHEMI_BREV_MODE=kernel keeps the
+# kernel-only setup above. A failed agentic step leaves that setup ready.
+if [[ "${ALCHEMI_BREV_MODE:-agentic}" == "agentic" ]]; then
+    echo "Starting the agentic layer."
+    if "${course_root}/scripts/brev-agentic.sh"; then
+        echo "ALCHEMI agentic layer is ready."
+    else
+        echo "ALCHEMI agentic layer is incomplete; see ${runtime_root}/brev-agentic.txt. The kernel setup is ready." >&2
+    fi
+fi

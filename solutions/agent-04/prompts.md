@@ -4,12 +4,15 @@ The typical learner prompt for each step, written from the step's text,
 table and Hints alone. The prompts were tried with a fresh mid-tier agent
 that had only the prompt, the session lines and the skill path. The
 conformer prompt changed after that, when the step's Hint began to give the
-return format, and has not been tried in its present form.
+return format. On 28 Nov 2026 the two Try it tables took the labels data,
+model, settings, output and file (the show row left on the second pass); the two Try it prompts below follow
+them and have not been tried in this form.
 
-In every step the agent returns variables only and draws nothing. The
-notebook's result cell calls the helper that shows them, and the step check,
-`python -m helpers.agent04 check <step>`, tells the agent the shapes and
-units.
+In every step the agent returns variables only and draws nothing. When the
+learner asks it to analyze the results, the agent shows them with a helper
+from `helpers/visualize/agent04.py`. The step check,
+`python -m helpers.agent04 check <step>`, is the course's own test of the
+shapes and units; no learner text names it.
 
 ## compose_build ("Example: AIMNet2 as it comes")
 
@@ -31,7 +34,7 @@ use the nvalchemi-toolkit skill
 
 Returns `aimnet_model`, `scan_batch` (90 structures, one batch),
 `scan_labels` (30 entries, unchanged) and `base_energy` ((90, 1), eV).
-Shown by `helpers.plot_interaction_curves(scan_labels, base=base_energy)`.
+Shown by `helpers.visualize_interaction_curves(scan_labels, base=base_energy)`.
 
 ## compose_run ("Example: add D3 and electrostatics")
 
@@ -63,8 +66,8 @@ Returns `composed_model` (one model: AIMNet2 and the Coulomb term in one
 autograd group, D3 in its own group), `composed_energy` ((90, 1), eV, for
 `scan_batch`) and `ncia_energy` ((615, 1), eV, in the order of
 `helpers.load_ncia()`). Shown by
-`helpers.plot_interaction_curves(scan_labels, base=base_energy, composed=composed_energy)`
-and `helpers.plot_ncia_accuracy(ncia_energy)`.
+`helpers.visualize_interaction_curves(scan_labels, base=base_energy, composed=composed_energy)`
+and `helpers.visualize_ncia_accuracy(ncia_energy)`.
 
 Fine control example of the lesson, "build it again with a 12 Å cutoff for
 the coulomb term": sample `fine_control/compose_run__cutoff_12.py`; it
@@ -77,13 +80,15 @@ Default input: `scan_batch`, the 90 scan structures of
 
 ```text
 what does each term contribute? compose aimnet2 with electrostatics and no d3, and evaluate the same structures
-input: scan_batch, aimnet_model, helpers.DirectCoulombAdapter
-output: no_d3_model, no_d3_energy, in agent04_work/no_d3.py
+data: scan_batch, from the first example
+model: aimnet_model; helpers.DirectCoulombAdapter
+output: no_d3_model, no_d3_energy
+file: agent04_work/no_d3.py
 ```
 
 Returns `no_d3_model` (AIMNet2 and the Coulomb term, no D3) and
 `no_d3_energy` ((90, 1), eV). Shown by
-`helpers.plot_interaction_curves(scan_labels, base=base_energy, composed=composed_energy, no_d3=no_d3_energy)`.
+`helpers.visualize_interaction_curves(scan_labels, base=base_energy, composed=composed_energy, no_d3=no_d3_energy)`.
 
 ## conformers ("Try it: find the lowest conformer")
 
@@ -92,13 +97,16 @@ Default input: the 139 saved starts of `helpers.load_dipeptide_grid()`
 
 ```text
 relax all the conformers of alanine dipeptide at once with the model i composed, and rank them by energy
-input: helpers.load_dipeptide_grid(), composed_model, helpers.relax_settings()
-output: conformer_batch, relaxed_conformers, conformer_energy, in agent04_work/conformers.py
-helpers.show_conformers(...) draws the result: conformer_batch is a batch from the loader; relaxed_conformers is a batch, in the loader's order; conformer_energy is one energy per conformer, in eV, in the same order
+data: helpers.load_dipeptide_grid()
+model: composed_model
+settings: helpers.relax_settings()
+output: conformer_batch, relaxed_conformers, conformer_energy
+file: agent04_work/conformers.py
+conformer_batch: the batch your agent builds from the structures of helpers.load_dipeptide_grid(); relaxed_conformers is a batch, in the loader's order; conformer_energy is one energy per conformer, in eV, in the same order
 ```
 
 Returns `conformer_batch` (the 139 starts, one batch), `relaxed_conformers`
 (the same 139 after the relaxation, each with its largest force at or below
 `helpers.relax_settings()["fmax"]`) and `conformer_energy` ((139, 1) or
 (139,), eV). Shown by
-`helpers.show_conformers(conformer_batch, relaxed_conformers, conformer_energy)`.
+`helpers.visualize_conformers(conformer_batch, relaxed_conformers, conformer_energy)`.

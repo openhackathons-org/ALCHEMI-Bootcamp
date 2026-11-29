@@ -41,15 +41,15 @@ __all__ = [
     "make_work_dir",
     "prepare_finetuning",
     "read_store",
-    "show_errors",
-    "show_loss",
     "show_session",
-    "show_speed",
-    "show_stability",
-    "show_store",
-    "show_structure",
-    "show_student_vs_teacher",
     "still_liquid",
+    "visualize_errors",
+    "visualize_loss",
+    "visualize_speed",
+    "visualize_stability",
+    "visualize_store",
+    "visualize_structure",
+    "visualize_student_vs_teacher",
 ]
 
 NOTEBOOK = "notebooks/alchemi-agent-09-small-batch-distilled.ipynb"
@@ -74,8 +74,7 @@ work_dir = helpers.make_work_dir()       # notebooks/agent09_work
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 train_path, test_path, base_model = helpers.prepare_finetuning(device)   # DFT frames in two cuts; MACE-MPA-0
 ft_steps, n_replicas, md_steps, train_steps, test_steps = 120, 16, 400, 1500, 800   # optimizer steps; copies, MD steps, training steps, MD steps of the student's run
-starts, test_starts = helpers.load_starts(n_replicas)   # liquid cells for the teacher's MD and for the student's
-helpers.show_session()                   # prints what your agent needs to start"""
+starts, test_starts = helpers.load_starts(n_replicas)   # liquid cells for the teacher's MD and for the student's"""
 
 BUDGET_NAMES = ("ft_steps", "n_replicas", "md_steps", "train_steps", "test_steps")
 
@@ -102,7 +101,7 @@ PAIRS = {"SiSi": (14, 14), "SiC": (14, 6), "CC": (6, 6)}
 STUDENT_CUTOFF = 4.5  # Å
 _STUDENT_HIDDEN = "16x0e+16x1o"
 
-# The stopwatch of show_speed: the same short MD with each model (course GPU; on a CPU a short stand-in).
+# The stopwatch of visualize_speed: the same short MD with each model (course GPU; on a CPU a short stand-in).
 TIMING_STEPS, TIMING_REPEATS = 50, 3
 TIMING_STEPS_CPU, TIMING_REPEATS_CPU = 3, 1
 
@@ -182,10 +181,38 @@ def configure_tutorial() -> None:
     torch.compiler.set_stance("force_eager")
 
 
-def show_session() -> None:
-    """Print what the learner gives their agent at the start of the session."""
+_AGENT_GUIDE = _NOTEBOOKS / "AGENT-GUIDE.md"
 
-    print(_views.SESSION_TEXT.format(notebook=NOTEBOOK))
+
+def _in_kernel() -> bool:
+    """Whether an IPython kernel (a notebook) is running this code."""
+
+    try:
+        from IPython import get_ipython
+    except ImportError:
+        return False
+    shell = get_ipython()
+    return shell is not None and getattr(shell, "kernel", None) is not None
+
+
+def show_session() -> None:
+    """Show what the learner gives their agent at the start of the session.
+
+    Shows ``notebooks/AGENT-GUIDE.md`` once: rendered as Markdown in a notebook
+    kernel, printed as plain text without one (a script or the step check).
+    Then prints three lines for this lesson: the notebook, how to import the
+    helpers, and the work folder.
+    """
+
+    guide = _AGENT_GUIDE.read_text(encoding="utf-8")
+    if _in_kernel():
+        from IPython.display import Markdown, display
+
+        display(Markdown(guide))
+    else:
+        print(guide.rstrip("\n"))
+        print()
+    print(_views.LESSON_LINES.format(notebook=NOTEBOOK))
 
 
 # ---------------------------------------------------------------------------
@@ -361,6 +388,12 @@ def prepare_finetuning(device):
     ``MACEWrapper``: float32, weights frozen, ``energy`` and ``forces`` active,
     with its energy reference moved to the set's. Its neighbor hooks come from
     ``base_model.make_neighbor_hooks()``.
+
+    Prints, and the same text here:
+
+    train_path, test_path: 360 DFT frames of liquid, quenched and amorphous SiC, 216 atoms each (Si108C108, periodic): 300 at five densities for training, 60 at a sixth density (2.7 g/cm³) held out; SiC-TGAP set, Hamedani and Sand 2025 (PBE, CC BY 4.0)
+    note for your agent: each store holds the DFT labels as energy (eV) and forces (eV/Å)
+    note for your agent: base_model's energy reference is already moved to that of the training frames; do not shift energies again
     """
 
     work = make_work_dir()
@@ -373,7 +406,21 @@ def prepare_finetuning(device):
     test_path = _write_store(work / f"reference_test{tag}.zarr", _labelled(test_frames))
     _kinds_file(test_path).write_text(json.dumps([frame_kind(a) for a in test_frames]))
     energies = _refit_reference_energies(train, device, work / f"reference_energies{tag}.json")
-    return train_path, test_path, _load_pretrained(device, atomic_energies=energies)
+    base_model = _load_pretrained(device, atomic_energies=energies)
+    from nvalchemi.data.datapipes import AtomicDataZarrReader
+
+    n_train, n_test = (len(AtomicDataZarrReader(str(path))) for path in (train_path, test_path))
+    print(
+        f"train_path, test_path: {n_train + n_test} DFT frames of liquid, quenched and amorphous SiC, "
+        f"216 atoms each (Si108C108, periodic): {n_train} at five densities for training, {n_test} at a "
+        "sixth density (2.7 g/cm³) held out; SiC-TGAP set, Hamedani and Sand 2025 (PBE, CC BY 4.0)"
+    )
+    print("note for your agent: each store holds the DFT labels as energy (eV) and forces (eV/Å)")
+    print(
+        "note for your agent: base_model's energy reference is already moved to that of the training "
+        "frames; do not shift energies again"
+    )
+    return train_path, test_path, base_model
 
 
 def density_of(cell, atoms: int = 216) -> float:
@@ -403,6 +450,12 @@ def load_starts(n_replicas: int):
     4000 K), and ``atoms.info["density"]`` (g/cm3). ``starts`` are for the
     teacher's MD, ``test_starts`` for the student's: the same densities, other
     frames of the same runs. Neither list holds a frame of the held-out density.
+
+    Prints, and the same text here (16 is ``n_replicas``):
+
+    starts, test_starts: 16 liquid SiC cells each, 216 atoms, equilibrated DFT frames from the five training densities; SiC-TGAP set (CC BY 4.0)
+    note for your agent: each cell carries its temperature in atoms.info["temperature_K"] (3000 to 4000 K) and its density in atoms.info["density"]
+    note for your agent: test_starts are other frames of the same DFT runs as starts; neither list holds a frame of the held-out density
     """
 
     by_density: dict[float, list] = {}
@@ -421,7 +474,20 @@ def load_starts(n_replicas: int):
         by_density.setdefault(rho, []).append(clean)
     sample = [a for rho in sorted(by_density) for a in by_density[rho][0::2]]
     test = [a for rho in sorted(by_density) for a in by_density[rho][1::2]]
-    return _even(sample, n_replicas), _even(test, n_replicas)
+    starts, test_starts = _even(sample, n_replicas), _even(test, n_replicas)
+    print(
+        f"starts, test_starts: {n_replicas} liquid SiC cells each, 216 atoms, equilibrated DFT frames "
+        "from the five training densities; SiC-TGAP set (CC BY 4.0)"
+    )
+    print(
+        'note for your agent: each cell carries its temperature in atoms.info["temperature_K"] '
+        '(3000 to 4000 K) and its density in atoms.info["density"]'
+    )
+    print(
+        "note for your agent: test_starts are other frames of the same DFT runs as starts; "
+        "neither list holds a frame of the held-out density"
+    )
+    return starts, test_starts
 
 
 # ---------------------------------------------------------------------------
@@ -694,6 +760,8 @@ def compare_on_frames(frames_path, teacher_model, batch_size: int = 16) -> dict:
         "frames": frames,
         "student_force": stored.norm(dim=-1).numpy(),
         "teacher_force": reference.norm(dim=-1).numpy(),
+        "student_components": stored.numpy(),
+        "teacher_components": reference.numpy(),
         "mean_error": float((stored - reference).norm(dim=-1).mean()),
         "mean_teacher_force": float(reference.norm(dim=-1).mean()),
         "energy_gap": float(torch.cat(energy_gap).pow(2).mean().sqrt()) if energy_gap else None,
@@ -926,16 +994,6 @@ def follows_teacher(teacher_rdf, student_rdf, partials: dict | None = None) -> d
 # ---------------------------------------------------------------------------
 
 
-def show_loss(loss_history) -> None:
-    """Plot the training loss against the step.
-
-    ``loss_history`` is a list of losses in the order of training, or of ``(step, loss)`` pairs.
-    """
-
-    steps, losses = loss_points(loss_history)
-    _views.show(_views.build_loss_figure(steps, losses), _views.LABELS["loss"]["alt"])
-
-
 def store_fields(path) -> tuple[dict, list[list[str]]]:
     """The sizes of a Zarr store and one row per field: name, what it belongs to, shape, type."""
 
@@ -950,140 +1008,6 @@ def store_fields(path) -> tuple[dict, list[list[str]]]:
         for name, spec in sorted(reader.schema().items())
     ]
     return sizes, rows
-
-
-def show_store(path) -> None:
-    """Show what a Zarr store holds: the structures, the atoms, and one row per field."""
-
-    from IPython.display import HTML, Markdown, display
-
-    labels = _views.LABELS["store"]
-    sizes, rows = store_fields(path)
-    display(Markdown(labels["count"].format(structures=sizes["system"], atoms=sizes["atom"])))
-    display(HTML(_views.html_table(labels["headers"], rows)))
-
-
-def show_errors(test_path, base_model, finetuned_model=None, student_model=None) -> None:
-    """Score the models against DFT on the held-out frames: a table by frame kind, and one line.
-
-    With one or two models a parity plot comes first: one point per force
-    component on one atom of a held-out frame (model against DFT, eV/Å). The
-    table has one row per frame kind and one for all held-out frames; per model
-    the energy error (root mean square over frames, meV/atom) and the force
-    error (root mean square over components, eV/Å).
-    """
-
-    from IPython.display import HTML, Markdown, display
-
-    labels = _views.LABELS["errors"]
-    models = {"published": base_model}
-    if finetuned_model is not None:
-        models["finetuned"] = finetuned_model
-    if student_model is not None:
-        models["student"] = student_model
-    scores = {key: score(model, test_path) for key, model in models.items()}
-    if student_model is None:
-        _views.show(
-            _views.build_parity_figure(
-                [(labels[key], s["reference_forces"], s["model_forces"]) for key, s in scores.items()]
-            ),
-            labels["alt"],
-        )
-    rows = errors_by_kind(test_path, scores)
-    keys = list(models)
-    headers = [labels["frames_kind"], labels["count"]]
-    headers += [labels[k] for k in keys] * 2
-    groups = [(labels["energy"], len(keys)), (labels["force"], len(keys))]
-    table = [
-        [kind, row["frames"], *[f"{row[k]['energy']:.1f}" for k in keys], *[f"{row[k]['force']:.3f}" for k in keys]]
-        for kind, row in rows.items()
-    ]
-    display(HTML(_views.html_table(headers, table, groups)))
-    line = _views.errors_line(rows, keys)
-    if line:
-        display(Markdown(line))
-
-
-def show_stability(student_frames_path, stability=None) -> None:
-    """Show whether each copy of the student's run is still liquid: one row per density, and one line.
-
-    Per density: the copies, the target and the mean temperature (K), the
-    shortest interatomic distance (Å), the mean squared displacement at the end
-    (Å²) and how many copies are still liquid (see ``still_liquid``).
-    """
-
-    from IPython.display import HTML, Markdown, display
-
-    import numpy as np
-
-    verdict = still_liquid(student_frames_path, stability)
-    labels = _views.LABELS["stability"]
-    table = []
-    for density in sorted({r["density"] for r in verdict["rows"]}):
-        group = [r for r in verdict["rows"] if r["density"] == density]
-        liquid = (
-            labels["of"].format(done=sum(r["liquid"] for r in group), total=len(group))
-            if verdict["judged"] else labels["not_judged"]
-        )
-        table.append([
-            f"{density:g}", len(group), f"{group[0]['target_K']:.0f}",
-            f"{np.mean([r['mean_T_K'] for r in group]):.0f}", f"{min(r['shortest_A'] for r in group):.2f}",
-            f"{np.mean([r['msd_end_A2'] for r in group]):.1f}", liquid,
-        ])
-    display(HTML(_views.html_table(labels["headers"], table)))
-    display(Markdown(_views.stability_line(verdict)))
-
-
-def show_structure(teacher_rdf, student_rdf, labeled_path=None, student_frames_path=None) -> None:
-    """Draw the two radial distributions and judge whether the student's structure follows the teacher's.
-
-    ``teacher_rdf`` and ``student_rdf`` are Toolkit ``RadialDistribution``
-    curves over all pairs, with the same bins. With both store paths the helper
-    adds the curve of each pair of elements (Si-Si, Si-C, C-C) from the same
-    stores. A table gives each curve's Jensen-Shannon divergence and highest peaks;
-    one line reads the result (see ``follows_teacher``).
-    """
-
-    from IPython.display import HTML, Markdown, display
-
-    labels = _views.LABELS["structure"]
-    partials = {}
-    if labeled_path is not None and student_frames_path is not None:
-        partials = partial_rdfs(labeled_path, student_frames_path, teacher_rdf.r_max, teacher_rdf.counts.numel())
-    verdict = follows_teacher(teacher_rdf, student_rdf, partials)
-    curves = [(labels["total"], _bin_centres(teacher_rdf).numpy(), teacher_rdf.g_r.numpy(), student_rdf.g_r.numpy())]
-    for name, (teacher, student) in partials.items():
-        curves.append((labels["pairs"][name], _bin_centres(teacher).numpy(), teacher.g_r.numpy(), student.g_r.numpy()))
-    _views.show(_views.build_structure_figure(curves), labels["alt"])
-    names = {"total": labels["total"], **labels["pairs"]}
-    display(HTML(_views.html_table(
-        labels["headers"], [[names[n], f"{js:.1e}", f"{t:.2f}", f"{s:.2f}"] for n, js, t, s in verdict["rows"]]
-    )))
-    display(Markdown(_views.structure_line(verdict)))
-
-
-def show_student_vs_teacher(student_frames_path, teacher_model) -> None:
-    """Plot the student's force on each atom of its own frames against the teacher's force.
-
-    The teacher computes every frame of ``student_frames_path``; one point is
-    one atom in one frame, the length of its force (eV/Å). The table gives the
-    frames, the mean teacher force, the student's mean force error (the length
-    of the difference vector) and the root mean square difference of the
-    energies per atom (meV/atom). One line under the table reads the comparison.
-    """
-
-    from IPython.display import HTML, Markdown, display
-
-    result = compare_on_frames(student_frames_path, teacher_model)
-    labels = _views.LABELS["student"]
-    _views.show(_views.build_force_figure(result["teacher_force"], result["student_force"]), labels["alt"])
-    gap = result["energy_gap"]
-    display(HTML(_views.html_table(
-        [labels["frames"], labels["mean_force"], labels["mean_error"], labels["energy_gap"]],
-        [[result["frames"], f"{result['mean_teacher_force']:.2f}", f"{result['mean_error']:.2f}",
-          "n/a" if gap is None else f"{gap:.0f}"]],
-    )))
-    display(Markdown(_views.student_line(result["mean_error"], result["mean_teacher_force"], gap or float("nan"))))
 
 
 def _timed_run(model, starts, steps: int) -> float:
@@ -1145,17 +1069,16 @@ def compare_speed(teacher_model, student_model, starts) -> dict:
     }
 
 
-def show_speed(teacher_model, student_model, starts) -> None:
-    """Time the same short MD of the cells in ``starts`` with each model; show MD steps per second and the ratio."""
-
-    from IPython.display import Markdown, display
-
-    result = compare_speed(teacher_model, student_model, starts)
-    _views.show(
-        _views.build_speed_figure(result["teacher_steps_per_s"], result["student_steps_per_s"]),
-        _views.LABELS["speed"]["alt"],
-    )
-    display(Markdown(_views.speed_line(result)))
+# The result helpers live in helpers/visualize/agent09.py; the notebook calls them from here.
+from .visualize.agent09 import (  # noqa: E402  (that module looks up this one's functions when called)
+    visualize_errors,
+    visualize_loss,
+    visualize_speed,
+    visualize_stability,
+    visualize_store,
+    visualize_structure,
+    visualize_student_vs_teacher,
+)
 
 
 if __name__ == "__main__":

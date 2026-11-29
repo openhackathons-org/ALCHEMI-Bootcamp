@@ -1,4 +1,4 @@
-"""Relax the five molecules of helpers.load_molecules() with aceff_model, in one batch.
+"""Relax the five molecules of helpers.load_small_molecules() with aceff_model, in one batch.
 
 Path taken: shipped components only (Batch, FIRE2, ConvergenceHook, FusedStage).
 Needs aceff_model from aceff_wrapper.py. Units: positions in Angstrom, forces in eV/Angstrom.
@@ -14,7 +14,7 @@ force_threshold = 0.05  # eV/Angstrom, largest force on any atom of a molecule
 max_steps = 500  # step budget for each molecule
 
 # One Batch for all molecules; AtomicData.from_atoms reads the total charge from atoms.info["charge"].
-molecules = helpers.load_molecules()
+molecules = helpers.load_small_molecules()
 data_list = [AtomicData.from_atoms(atoms) for atoms in molecules]
 relaxed_batch = Batch.from_data_list(data_list).to(device)
 

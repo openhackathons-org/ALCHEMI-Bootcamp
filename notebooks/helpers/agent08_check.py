@@ -21,6 +21,7 @@ units and order. Every line the check can print is in ``LINES``.
 from __future__ import annotations
 
 import contextlib
+import io
 import os
 import sys
 import time
@@ -37,7 +38,7 @@ NEB_SETTINGS_LINE = (
     "  # images per path, both ends; eV/Å; eV/Å; steps"
 )
 SETUP_CELL = (
-    "# Load the course helpers, the model, four reactions and the NEB settings\n"
+    "# Load the course helpers, the model, three reactions and the NEB settings\n"
     "import torch\n"
     "from helpers import agent08 as helpers\n"
     "helpers.configure_tutorial()             # course display defaults\n"
@@ -45,12 +46,22 @@ SETUP_CELL = (
     'device = torch.device("cuda" if torch.cuda.is_available() else "cpu")\n'
     "model = helpers.load_model(device)\n"
     "reactants, products, reaction_names = helpers.load_reactions(model)\n"
-    f"{NEB_SETTINGS_LINE}\n"
-    "helpers.show_session()                   # prints the session lines"
+    f"{NEB_SETTINGS_LINE}"
 )
 
 END_TOLERANCE = 1.0e-3  # Å, an end of a path against the structure the loader gave
 ENERGY_TOLERANCE = 5.0e-3  # eV, a learner's energy against a fresh model call
+# The model returns float32 energies. Near corannulene's total energy (about -21 000 eV) one float32 step is
+# 0.002 eV, and two calls that sum in a different order (another neighbor list) differ by a few steps (0.0098 eV
+# seen, 29 Nov 2026). The tolerance of an energy is the larger of ENERGY_TOLERANCE and this many steps.
+FLOAT32_STEPS = 8
+
+
+def energy_tolerance(energy) -> np.ndarray:
+    """Tolerance in eV for each energy: ENERGY_TOLERANCE, or FLOAT32_STEPS float32 steps where that is larger."""
+
+    steps = np.spacing(np.abs(np.asarray(energy, dtype=np.float32))).astype(float)
+    return np.maximum(ENERGY_TOLERANCE, FLOAT32_STEPS * steps)
 # eV/Å, the largest force on an atom of a structure the table calls a saddle point. The number is
 # fixed here and does not follow the force at which the NEB stopped. On the softest path, the
 # ethane rotation, a top image with this force is 2.4 degrees from the eclipsed saddle and
@@ -58,7 +69,7 @@ ENERGY_TOLERANCE = 5.0e-3  # eV, a learner's energy against a fresh model call
 SADDLE_FORCE_TOLERANCE = 5.0e-3
 # cm^-1. The check recounts the imaginary modes of every image from the model's projected Hessian. A mode below
 # -50 counts as imaginary; one between -50 and -10 may be counted either way, so a table's own cutoff in that band
-# passes. With the notebook's model every vibrational mode of the 32 images is at least 105 cm^-1 from zero,
+# passes. With the notebook's model every vibrational mode of the 24 images is at least 61 cm^-1 from zero,
 # so the count does not depend on the cutoff.
 IMAGINARY_SURE, IMAGINARY_MAYBE = 50.0, 10.0
 KCAL_PER_EV = views.KCAL_PER_EV
@@ -80,6 +91,8 @@ STEPS: dict[str, Step] = {
         "neb.py", ("relaxed_paths", "neb_log", "path_energy", "barriers", "converged"), after=("paths",)
     ),
     "saddle": Step("saddle.py", ("saddle_table",), after=("paths", "neb")),
+    # section 4, a barrier in a material: its own data and model, so no earlier step file runs first
+    "vacancy_hop": Step("vacancy_hop.py", ("hop_path", "hop_barrier")),
 }
 ALIASES = {"barriers": "neb"}  # the barriers are read in the step neb; the check takes this name for it
 # Names a script has and a notebook cell does not; a file that uses one is told to drop that line.
@@ -158,11 +171,31 @@ LINES = {
         "with force {force:.4f} eV/Å, above {fmax:g}; its barrier is an estimate"
     ),
     "note_stopped": "{name} stopped at step {step} with force {force:.4f} eV/Å",
+    # vacancy_hop
+    "hop_type": "hop_path is {type}; it should be the one Batch the NEB returned",
+    "hop_groups": "hop_path holds {got} paths; the hop is one path of {want} images, both ends included",
+    "hop_atoms": "an image of hop_path has {got} atoms; the ends from load_copper_vacancy_hop have {want}",
+    "hop_cell": "the cell of hop_path differs from the cell of the ends by {off:.2g} Å; the cell stays fixed along the path",
+    "hop_pbc": "hop_path has pbc {got}; the copper cell is periodic in all three directions",
+    "hop_end": (
+        "the {which} image of hop_path is not the {word} from load_copper_vacancy_hop (largest minimum-image "
+        "difference {off:.3f} Å); build the path between the two ends as loaded"
+    ),
+    "hop_no_neb": "vacancy_hop.py made no NEB.run call; the step asks for one NEB call on the path of the hop",
+    "hop_many_neb": "vacancy_hop.py made {count} NEB.run calls; the step asks for one",
+    "hop_no_climbing": "the NEB ran without a climbing image; the step asks for one",
+    "hop_not_moved": "hop_path is the straight line it started as; return the Batch that NEB.run gives back",
+    "hop_barrier_type": "hop_barrier is {type}; it should be one number, the barrier in eV",
+    "hop_barrier_off": (
+        "hop_barrier is {got:.4g}; the highest image between the ends minus the first image of hop_path is "
+        "{want:.4g} eV from a fresh call of the model the NEB ran with"
+    ),
+    "note_hop": "barrier {barrier:.3f} eV, minimum-image path length {length:.2f} Å, highest image {top}",
     # saddle
     "table_type": "saddle_table is {type}; it should be a table with one row per image",
     "table_rows": "saddle_table has {got} rows; one per image of relaxed_paths gives {want}",
-    "table_no_answer": "saddle_table has no column of yes or no; Done when asks for a yes or no for every image",
-    "table_no_numbers": "saddle_table holds no numbers behind the answers; Done when asks for them",
+    "table_no_answer": "saddle_table has no column of yes or no; the step asks for a yes or no for every image",
+    "table_no_numbers": "saddle_table holds no numbers behind the answers; the step asks for them",
     "table_no_path": (
         "saddle_table has no column that names the path of each row; add one that holds the names in reaction_names"
     ),
@@ -535,20 +568,21 @@ def _check_neb(ns: dict, ctx: dict) -> tuple[list[str], list[str]]:
         return problems + [LINES["energy_size"].format(got=energy.size, want=sum(groups))], notes
     fresh, _ = _fresh_call(ns["model"], relaxed)
     worst = float(np.abs(energy - fresh).max())
-    energy_ok = bool(np.isfinite(worst) and worst <= ENERGY_TOLERANCE)
+    energy_ok = bool(np.isfinite(worst) and (np.abs(energy - fresh) <= energy_tolerance(fresh)).all())
     if not energy_ok:
         problems.append(LINES["energy_off"].format(off=worst))
     source = energy if energy_ok else fresh  # the learner's own energies once they are right
-    expected, start = [], 0
+    expected, limits, start = [], [], 0
     for count in groups:
         mine = source[start : start + count]
+        limits.append(float(energy_tolerance(mine).max()))  # a barrier is one difference of two such energies
         expected.append(float(mine[1:-1].max() - mine[0]) if count > 2 else float(mine.max() - mine[0]))
         start += count
     barriers, flags = _per_path(ns, "barriers", len(names)), _per_path(ns, "converged", len(names))
     problems += [value for value in (barriers, flags) if isinstance(value, str)]
     if not isinstance(barriers, str):
-        for name, got, want in zip(names, barriers, expected):
-            if not np.isfinite(got) or abs(got - want) > ENERGY_TOLERANCE:
+        for name, got, want, limit in zip(names, barriers, expected, limits):
+            if not np.isfinite(got) or abs(got - want) > limit:
                 problems.append(LINES["barrier_off"].format(name=name, got=got, want=want))
     for k, (name, row) in enumerate(zip(names, rows)):
         if fmax is None:
@@ -685,7 +719,70 @@ def _recount(model, relaxed, frame, rows, count_col, names, groups, notes) -> li
         column=count_col, count=len(off), total=len(labels), name=name, image=k, said=said, want=want)]
 
 
-CHECKS = {"paths": _check_paths, "neb": _check_neb, "saddle": _check_saddle}
+def _check_vacancy_hop(ns: dict, ctx: dict) -> tuple[list[str], list[str]]:
+    """Section 4: one NEB call on the periodic path of the copper vacancy hop, and its barrier in eV.
+
+    Positions are compared with minimum-image differences: images between the
+    ends can lie outside the cell. The barrier is recomputed with the model the
+    NEB ran with (MACE-MPA-0 in the sample), so the check loads no model.
+    """
+
+    from . import agent08
+
+    with contextlib.redirect_stdout(io.StringIO()):  # the check's own loader call prints nothing
+        reactant, product = agent08.load_copper_vacancy_hop()
+    hop, problems, notes = ns["hop_path"], [], []
+    if not _is_batch(hop):
+        return [LINES["hop_type"].format(type=_type(hop))], []
+    want_images = int(ns["neb_settings"]["num_images"])
+    groups = _groups(hop)
+    if groups != [want_images]:
+        return [LINES["hop_groups"].format(got=len(groups or []), want=want_images)], []
+    images = _images(hop)
+    if any(len(image) != len(reactant) for image in images):
+        return [LINES["hop_atoms"].format(got=len(images[0]), want=len(reactant))], []
+    cell, pbc = views._first_cell(hop)
+    every_cell = _array(hop.cell).reshape(-1, 3, 3).astype(float)
+    off = float(np.abs(every_cell - reactant.cell.array[None]).max())
+    if off > 1.0e-4:
+        problems.append(LINES["hop_cell"].format(off=off))
+    if not pbc.all():
+        problems.append(LINES["hop_pbc"].format(got=pbc.tolist()))
+    for which, word, image, end in (("first", "reactant", images[0], reactant), ("last", "product", images[-1], product)):
+        per_atom = image - end.positions
+        fractional = per_atom @ np.linalg.inv(reactant.cell.array)
+        fractional -= np.round(fractional)
+        worst = float(np.linalg.norm(fractional @ reactant.cell.array, axis=1).max())
+        if worst > END_TOLERANCE:
+            problems.append(LINES["hop_end"].format(which=which, word=word, off=worst))
+    calls, neb = ctx.get("any_neb_calls", 0), ctx.get("any_neb")
+    if calls == 0:
+        return problems + [LINES["hop_no_neb"]], notes
+    if calls > 1:
+        problems.append(LINES["hop_many_neb"].format(count=calls))
+    if neb is not None and neb.climbing is None:
+        problems.append(LINES["hop_no_climbing"])
+    straight = views.minimum_image_steps([images[0], images[-1]], cell, pbc)[0] / (want_images - 1)
+    links = views.minimum_image_steps(images, cell, pbc)
+    if np.allclose(links, straight, atol=1.0e-6):
+        problems.append(LINES["hop_not_moved"])
+    try:
+        barrier = views._flat(ns["hop_barrier"])
+    except (TypeError, ValueError):
+        return problems + [LINES["hop_barrier_type"].format(type=_type(ns["hop_barrier"]))], notes
+    if barrier.size != 1:
+        return problems + [LINES["hop_barrier_type"].format(type=_type(ns["hop_barrier"]))], notes
+    fresh, _ = _fresh_call(neb.model, hop)
+    want = float(fresh[1:-1].max() - fresh[0])
+    got = float(barrier[0])
+    if not np.isfinite(got) or abs(got - want) > float(energy_tolerance(fresh).max()):
+        problems.append(LINES["hop_barrier_off"].format(got=got, want=want))
+    top = 1 + int(np.argmax(fresh[1:-1]))
+    notes.append(LINES["note_hop"].format(barrier=want, length=float(links.sum()), top=top))
+    return problems, notes
+
+
+CHECKS = {"paths": _check_paths, "neb": _check_neb, "saddle": _check_saddle, "vacancy_hop": _check_vacancy_hop}
 
 
 # ---------------------------------------------------------------------------
@@ -728,7 +825,9 @@ def check_step(step: str) -> tuple[list[str], list[str]]:
     spec = STEPS[step]
     ns: dict = {"__name__": "__main__"}
     try:
-        with contextlib.redirect_stdout(sys.stderr):
+        # the check's own run of the setup cell prints nothing: the loader's lines and the session lines
+        # are for the notebook, and a check run does not repeat them
+        with contextlib.redirect_stdout(io.StringIO()):
             exec(SETUP_CELL, ns)
     except Exception as exc:  # for example a model checkpoint that fails to load: one line, not a traceback
         return [f"{step}: " + LINES["setup_failed"].format(error=_first_line(exc))], []
@@ -748,6 +847,7 @@ def check_step(step: str) -> tuple[list[str], list[str]]:
         if step == "neb" and _is_batch(ns.get("paths")):
             ctx["groups"], ctx["start"] = _groups(ns["paths"]), _images(ns["paths"])
         before = len(watch.on(ns.get("model")))
+        before_any = len(watch.runs)
         for attempt in (1, 2):  # the second run is a learner running the cell again
             error = _run_file(path, ns)
             if error is not None:
@@ -758,6 +858,8 @@ def check_step(step: str) -> tuple[list[str], list[str]]:
                 return [f"{step}: " + LINES["run_failed"].format(file=spec.file, again=again, error=_first_line(error))], []
             if attempt == 1:
                 ctx["neb_calls"] = len(watch.on(ns.get("model"))) - before
+                ctx["any_neb_calls"] = len(watch.runs) - before_any
+                ctx["any_neb"] = watch.runs[-1] if len(watch.runs) > before_any else None
                 if step == "neb" and "neb_log" in ns:
                     ctx["first_log"] = _log_rows(ns)
     runs = watch.on(ns.get("model"))

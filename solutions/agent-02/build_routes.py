@@ -6,7 +6,7 @@ from nvalchemi.data import AtomicData, Batch
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")   # no GPU: every route builds on the CPU
 n_structures = 1000
-structures = helpers.load_many(n_structures)
+structures = helpers.load_rattled_molecules(n_structures)
 # coordinates exist before the timer starts: the tensors of the third route are made here
 tensors = [(torch.as_tensor(a.positions, dtype=torch.float32), torch.as_tensor(a.numbers)) for a in structures]
 routes = {

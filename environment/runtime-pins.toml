@@ -67,3 +67,13 @@ javascript_notice_sha256 = "ae3bfc688d0c9687b76e0ecc7fece0b393bcb4acf2aee09e19dd
 license_sha256 = "4c6eaaed856f3f28a3b1a98e74f4a8a71618de7d51ea4155c29f6f793bcef861"
 python_license_directory = "shared/py3dmol-2.5.5"
 python_license_sha256 = "fd80a26fbb3f644af1fa994134446702932968519797227e07a1368dea80f0bc"
+
+[agents]
+# Installed by scripts/brev-agentic.sh on Brev instances; checked against these values.
+claude_version = "2.1.326"
+claude_sha256 = "b6b3647d981130dc44fc670846ae97b6cde531ffb667cf9c4d17cfcafb38cb37"
+codex_version = "0.172.0"
+codex_sha256 = "a2342a8f7f68f088be30620ccfe9cb84162c93a6b56177855961cda3ed6be392"
+nvalchemi_skill_repository = "https://github.com/NVIDIA/skills"
+nvalchemi_skill_commit = "de63a5c968f10bf5c03870bb3cceda7959c3fc19"
+nvalchemi_skill_sha256 = "669c881f642a8426dc50fc9a6077c28bfc2ac767a4c74f54dc56bbb5f0c1e29a"

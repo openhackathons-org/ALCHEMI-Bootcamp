@@ -132,14 +132,14 @@ Notes:
    entries for AgMg give 3.23 Å (COD 1509455, Williams 1972) and 3.302 Å
    (COD 1509457, Kinzhibalo and Zarechnyuk 1978).
 
-## Temperature ladder default: `helpers.load_ladder_crystal()`
+## Temperature ladder default: `helpers.load_copper_crystal()`
 
 **What.** `ladder-default-Cu-fcc-4x4x4.extxyz`: copper, fcc, 4 x 4 x 4
 primitive cells, 64 atoms, periodic on all three axes. Cell vectors 10.211 Å
 at 60°; the spacing between opposite cell faces is 8.337 Å, above the 6 Å
 cutoff of MACE-MPA-0. Every atom sits on its lattice site (no rattle), so the
 forces are zero by symmetry and the crystal needs no relaxation.
-`load_ladder_crystal()` returns it as ASE `Atoms`.
+`load_copper_crystal()` returns it as ASE `Atoms`.
 
 **How built.** `ase.build.bulk("Cu", "fcc").repeat((4, 4, 4))` with ASE 3.27.0
 and ASE's built-in lattice constant a = 3.61 Å, written with

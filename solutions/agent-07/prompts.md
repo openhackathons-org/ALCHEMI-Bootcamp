@@ -39,7 +39,6 @@ run my trajectories in stages, with no fused stages: one group runs nvt until ev
 
 input: trajectories, composed_model, build_stages, max_batch_size, max_atoms
 output: staged_batches, staged_seconds
-done when every trajectory has finished both stages.
 write it to agent07_work/staged.py
 ```
 
@@ -53,6 +52,5 @@ relax each structure, then simulate it: each trajectory enters md as soon as its
 input: trajectories, composed_model, max_batch_size, max_atoms
 output: relax_md_batches, relax_md_trace
 relax_md_trace has the form of stage_trace: two integers per trajectory, in simulation_id order, the step of the move to md and the step of the finish.
-done when the summary gives the earliest and the latest step at which trajectories entered md.
 write it to agent07_work/relax_md.py
 ```

@@ -17,8 +17,8 @@ from rdkit.Chem import AllChem
 
 SEED = 7  # ETKDG embedding seed, the one of helpers.agent02.load_molecule
 DEFAULTS = {
-    "phenacetin": "CCOc1ccc(NC(C)=O)cc1",  # helpers.load_default_molecule()
-    "ethanol": "CCO",  # helpers.load_default_set(), in this order
+    "phenacetin": "CCOc1ccc(NC(C)=O)cc1",  # helpers.load_phenacetin()
+    "ethanol": "CCO",  # kept files; no loader reads them
     "pyridine": "c1ccncc1",
     "urea": "NC(N)=O",
 }

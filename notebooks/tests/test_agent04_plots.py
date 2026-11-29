@@ -23,6 +23,7 @@ sys.path.insert(0, str(_NOTEBOOK_DIR))
 import IPython.display as ipy_display
 from helpers import agent04
 from helpers import agent04_plots as ap
+from helpers.visualize import agent04 as visualize
 
 K = ap.KCAL_PER_EV
 
@@ -191,7 +192,8 @@ def test_plotter_shows_exactly_one_image(monkeypatch) -> None:
     monkeypatch.setattr(ipy_display, "display", lambda obj: shown.append(obj))
     reference = np.array([-1.0, -2.0])
     monkeypatch.setattr(agent04, "load_ncia_references", lambda: reference)
-    ap.plot_ncia_accuracy(_energies(reference))
+    monkeypatch.setattr(ap, "bare_ncia_energy", lambda: np.asarray(_energies(reference + 1.0), dtype=float).reshape(-1))
+    visualize.visualize_ncia_accuracy(_energies(reference))
     assert len(shown) == 1
     html = shown[0].data
     assert html.count("<img") == 1 and "max-width:920px" in html
@@ -216,7 +218,10 @@ def test_figures_follow_the_standard_and_leave_global_style_alone() -> None:
     assert axis.title.get_fontsize() == pytest.approx(10.8)  # 15 px
     assert axis.title.get_fontweight() == "bold"
     assert axis.xaxis.label.get_fontsize() == pytest.approx(9.36)  # 13 px
-    assert axis.get_xticklabels()[0].get_fontsize() == pytest.approx(7.92)  # 11 px
+    tick = axis.get_xticklabels()[0]
+    assert tick.get_fontsize() == pytest.approx(axis.xaxis.label.get_fontsize())  # ticks as large as the labels
+    assert tick.get_color() == axis.xaxis.label.get_color()  # and in the same colour
+    assert not any(line.get_visible() for line in axis.get_xgridlines() + axis.get_ygridlines())  # no grid
 
 
 def test_table_and_footnote_sizes() -> None:
@@ -231,13 +236,16 @@ def test_table_and_footnote_sizes() -> None:
     start, end = _dipeptide_batch(2, 1), _dipeptide_batch(2, 2)
     figure = ap.build_conformers_figure(ap.conformers_data(start, end, torch.zeros(2)))
     footnote = [t for t in figure.axes[0].texts if t.get_text() == ap.CONFORMERS_LABELS["source"]]
-    assert footnote[0].get_fontsize() == pytest.approx(7.92)
+    assert footnote[0].get_fontsize() == pytest.approx(figure.axes[0].xaxis.label.get_fontsize())
+    axis = figure.axes[0]
+    assert not any(line.get_visible() for line in axis.get_xgridlines() + axis.get_ygridlines())  # no grid
 
 
-def test_agent04_reexports_plotters() -> None:
-    for name in ("plot_interaction_curves", "plot_ncia_accuracy", "show_single_molecule_check", "show_conformers"):
+def test_agent04_reexports_result_helpers() -> None:
+    for name in ("visualize_interaction_curves", "visualize_ncia_accuracy", "visualize_single_molecule_check",
+                 "visualize_conformers"):
         assert name in agent04.__all__
-        assert getattr(agent04, name) is getattr(ap, name)
+        assert getattr(agent04, name) is getattr(visualize, name)
 
 
 @pytest.mark.parametrize("shape", [(5,), (5, 1)])
@@ -277,14 +285,14 @@ def test_ranking_table_text_from_constants() -> None:
 
 @pytest.mark.parametrize(("switch", "images"), [(True, 2), (False, 1)])
 def test_show_ranking_switch(switch, images, monkeypatch) -> None:
-    from helpers import viewers
+    from helpers import viewers_three
 
     shown = []
     monkeypatch.setattr(ipy_display, "display", lambda obj: shown.append(obj))
-    monkeypatch.setattr(viewers, "show_molecule", lambda atoms: "viewer")
+    monkeypatch.setattr(viewers_three, "show_molecule_three", lambda atoms: "viewer")
     monkeypatch.setattr(ap, "SHOW_RANKING", switch)
     start, end = _dipeptide_batch(6, 1), _dipeptide_batch(6, 2)
-    ap.show_conformers(start, end, torch.arange(6.0))
+    visualize.visualize_conformers(start, end, torch.arange(6.0))
     html = [obj.data for obj in shown if hasattr(obj, "data")]
     assert len(html) == images
     assert all(h.count("<img") == 1 for h in html)
@@ -301,8 +309,8 @@ def test_every_picture_has_a_one_sentence_alt_text():
 
     from helpers import agent04_plots as _plots
 
-    calls = _re.findall(r"_show\(lambda: \w+\(data\), ([^)]+\]?)\)", inspect.getsource(_plots))
-    assert len(calls) == 5 and all(call.startswith("ALT_TEXTS[") for call in calls), calls
+    calls = _re.findall(r"_show\(lambda: _plots\.\w+\(data\), ([^)]+\]?)\)", inspect.getsource(visualize))
+    assert len(calls) == 5 and all(call.startswith("_plots.ALT_TEXTS[") for call in calls), calls
     labels = {_plots.CURVES_LABELS["ylabel"], _plots.NCIA_LABELS["ylabel"], _plots.CONFORMERS_LABELS["xlabel"],
               _plots.RANKING_LABELS["title"], " | ".join(_plots.ETHANOL_LABELS["header"])}
     for key, text in _plots.ALT_TEXTS.items():

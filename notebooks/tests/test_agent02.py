@@ -19,44 +19,88 @@ from helpers import agent02, agent02_checks
 from helpers import agent02_text as T
 
 NOTEBOOK = _NOTEBOOK_DIR / "alchemi-agent-02-data-and-batching.ipynb"
-
-# The step that has a check but no cells in the notebook: own_batch, while build_routes takes its place
-# (the switch in agent02_text.py)
-NOT_IN_NOTEBOOK = {"own_batch"} if T.PROVISIONAL_BUILD_ROUTES_REPLACES_OWN_BATCH else set()
+ANALYSIS_CELL = "*Your agent writes its analysis here. Without MCP, paste it from the chat.*"
+ASK_CELL = "🔍 Ask your agent to analyze the results."
+VISUALIZE = ("visualize_batch_rows", "visualize_build_routes", "visualize_energy_and_forces", "visualize_fields", "visualize_store")
 
 
 def _cells() -> list[dict]:
     return json.loads(NOTEBOOK.read_text())["cells"]
 
 
-def _tables() -> dict[str, list[str]]:
-    """File stem -> names in the output row of the step table that names it."""
+def _tables() -> dict[str, dict]:
+    """File stem -> the output names of the step table whose file row names it."""
 
-    found: dict[str, list[str]] = {}
+    found: dict[str, dict] = {}
     for cell in _cells():
         text = "".join(cell["source"])
-        for row in re.finditer(r"\| output\s*\| (.*?), in `agent02_work/(\w+)\.py` \|", text):
-            found[row.group(2)] = re.findall(r"`(\w+)`", row.group(1))
+        for row in re.finditer(r"\| output \| (.*?) \|\n\| file   \| `agent02_work/(\w+)\.py` \|", text):
+            found[row.group(2)] = {"names": re.findall(r"`(\w+)`", row.group(1))}
     return found
 
 
 def test_every_table_matches_its_contract():
     tables = _tables()
-    assert set(tables) | NOT_IN_NOTEBOOK == set(agent02_checks.STEPS)
-    for step, names in tables.items():
-        assert tuple(names) == agent02_checks.STEPS[step].names, step
+    assert set(tables) == set(agent02_checks.STEPS)
+    for step, row in tables.items():
+        assert tuple(row["names"]) == agent02_checks.STEPS[step].names, step
+    everything = "".join("".join(c["source"]) for c in _cells())
+    assert "| input " not in everything and "| show " not in everything  # the labels are data, model, output, file
+    assert "Done when" not in everything
 
 
-def test_load_cells_name_the_contract_files():
+def test_solution_cells_name_the_contract_files():
     loads = [
-        "".join(c["source"]).strip().removeprefix("%load agent02_work/")
+        "".join(c["source"])
         for c in _cells()
-        if c["cell_type"] == "code" and "".join(c["source"]).startswith("%load")
+        if c["cell_type"] == "code" and "".join(c["source"]).startswith("# your agent writes this step here")
     ]
-    assert loads == [agent02_checks.STEPS[s].file for s in agent02_checks.STEPS if s not in NOT_IN_NOTEBOOK]
+    assert loads == [f"# your agent writes this step here\n# without MCP: %load agent02_work/{agent02_checks.STEPS[s].file}" for s in agent02_checks.STEPS]
+    assert not any("".join(c["source"]).startswith("%load") for c in _cells())
 
 
-def test_setup_cell_has_the_five_planned_lines():
+def test_each_step_is_solution_results_then_analysis():
+    """Per step: solution cell, the request to analyze, the results cell; the analysis cell follows, after at most one reading line."""
+
+    cells = _cells()
+    text = ["".join(c["source"]) for c in cells]
+    solutions = [i for i, t in enumerate(text) if t.startswith("# your agent writes this step here")]
+    results = [i for i, (t, c) in enumerate(zip(text, cells)) if c["cell_type"] == "code" and t == "# Analyze results - placeholder for agentic output"]
+    analysis = [i for i, t in enumerate(text) if t == ANALYSIS_CELL]
+    assert len(solutions) == len(results) == len(analysis) == len(agent02_checks.STEPS)
+    for sol, res, ana in zip(solutions, results, analysis):
+        assert res == sol + 2 and ana in (res + 1, res + 2)
+        assert cells[sol + 1]["cell_type"] == "markdown" and text[sol + 1] == ASK_CELL
+        assert cells[sol + 1]["id"] == cells[sol]["id"] + "-ask"
+        assert cells[res]["cell_type"] == "code" and cells[ana]["cell_type"] == "markdown"
+    assert not any(t.startswith("# ask your agent to show the result") for t in text)
+    assert not any(re.search(r"Ask your agent (which|how many|at which|by what)", t) for t in text)  # the first pass's analysis tasks are gone
+
+
+def _prose_words(text: str) -> int:
+    """Words of a text cell, not counting tables, code blocks, callouts and markup."""
+
+    words, in_code = [], False
+    for ln in text.split("\n"):
+        if ln.lstrip("> ").startswith("```"):
+            in_code = not in_code
+            continue
+        if in_code or ln.startswith(("|", ">")):
+            continue
+        words += [w for w in re.sub(r"<[^>]+>", " ", ln).split() if w.strip("#")]
+    return len(words)
+
+
+def test_text_cells_keep_to_80_words():
+    for cell in _cells():
+        if cell["cell_type"] != "markdown":
+            continue
+        text = "".join(cell["source"])
+        if not cell["id"].startswith(("a02-00", "a02-01", "a02-29", "a02-30")):  # the title card, the explore cards and the recap are markup
+            assert _prose_words(text) <= 80, (cell["id"], _prose_words(text))
+
+
+def test_setup_cell_has_the_four_planned_lines():
     setup = next("".join(c["source"]) for c in _cells() if "make_work_dir" in "".join(c["source"]))
     lines = [ln.split("#")[0].strip() for ln in setup.splitlines()]
     planned = [
@@ -64,11 +108,11 @@ def test_setup_cell_has_the_five_planned_lines():
         "helpers.configure_tutorial()",
         "work_dir = helpers.make_work_dir()",
         f"n_structures = {T.PROVISIONAL_N_STRUCTURES}",  # the input row of build_routes names it
-        "helpers.show_session()",
     ]
     assert lines == planned
     # the check runs the same setup, without the line that only prints
-    assert agent02_checks.SETUP.splitlines() == [ln for ln in planned if ln != "helpers.show_session()"]
+    assert agent02_checks.SETUP.splitlines() == planned
+    assert not any("show_session" in "".join(c["source"]) for c in _cells())  # the agent guide is not shown
 
 
 def test_check_setup_defines_n_structures_as_the_provisional_size(tmp_path, monkeypatch, capsys):
@@ -84,20 +128,26 @@ def test_check_setup_defines_n_structures_as_the_provisional_size(tmp_path, monk
     assert "build_routes: OK" in capsys.readouterr().out
 
 
-def test_show_session_text(capsys):
-    agent02.show_session()
+def test_show_session_shows_the_agent_guide_then_three_lines(capsys, monkeypatch):
+    import IPython.display as ipy_display
+
+    shown = []
+    monkeypatch.setattr(ipy_display, "display", lambda *objects, **kw: shown.extend(objects))
+    guide = (_NOTEBOOK_DIR / "AGENT-GUIDE.md").read_text()
+    agent02.show_session()  # a script: the guide as plain text, nothing displayed
     out = capsys.readouterr().out
-    assert "check with  python -m helpers.agent02 check <step>" in out
-    assert out.startswith("Give these to your agent when you start the session:")
-    lines = out.splitlines()
-    assert lines[-3:] == [
-        "  each file   runs in a notebook cell (%load), after the earlier files",
-        "  always      run the check from notebooks/ after you write a file, and fix",
-        "              what it reports; <step> is the file name without .py",
+    assert shown == [] and out.startswith(guide.rstrip("\n"))
+    monkeypatch.setattr(agent02, "_in_kernel", lambda: True)
+    agent02.show_session()  # a kernel: the guide rendered once, not printed
+    kernel_out = capsys.readouterr().out
+    assert [o.data for o in shown] == [guide] and guide.splitlines()[0] not in kernel_out
+    assert kernel_out.splitlines() == out.splitlines()[-3:]
+    assert out.splitlines()[-3:] == [
+        "notebook    notebooks/alchemi-agent-02-data-and-batching.ipynb",
+        "helpers     from helpers import agent02 as helpers",
+        "work in     notebooks/agent02_work/",
     ]
-    values = [ln[14:] for ln in lines[1:]]  # every value starts in the same column as the lines above
-    assert all(v and not v.startswith(" ") and ln[:2] == "  " for v, ln in zip(values, lines[1:]))
-    assert lines[-1][:14] == " " * 14  # the last line continues the one above it
+    assert "check with" not in out and "prompt-check" not in out
 
 
 def test_every_step_name_is_its_file_name_without_py():
@@ -133,12 +183,8 @@ def test_check_accepts_names_paths_and_numbers(tmp_path, capsys):
     for spelled, expected in (("2", "batch"), ("batch", "batch"), ("batch.py", "batch"), ("agent02_work/batch.py", "batch")):
         assert agent02_checks.resolve_step(spelled) == expected
     assert agent02_checks.resolve_step("99") == "99"
-    # while build_routes takes the place of own_batch, step 4 is build_routes and step 6 the store
-    if T.PROVISIONAL_BUILD_ROUTES_REPLACES_OWN_BATCH:
-        assert [agent02_checks.resolve_step(str(n)) for n in range(1, 8)] == ["atomic_data", "batch", "my_batch", "build_routes", "model_call", "zarr_roundtrip", "7"]
-    else:
-        assert [agent02_checks.resolve_step(str(n)) for n in range(1, 8)] == list(agent02_checks.STEPS)
-    assert agent02_checks.resolve_step("own_batch") == "own_batch"  # its check stays, by name
+    assert [agent02_checks.resolve_step(str(n)) for n in range(1, 8)] == ["atomic_data", "batch", "my_batch", "build_routes", "model_call", "zarr_roundtrip", "7"]
+    assert "own_batch" not in agent02_checks.STEPS  # the stale step is gone
 
 
 def _light_steps(monkeypatch):
@@ -244,19 +290,19 @@ def test_unexpected_order_is_a_note_and_the_check_still_passes(tmp_path, monkeyp
     assert T.line("order_note", step="build_routes") in out and "build_routes: OK" in out
 
 
-def test_show_build_routes_marks_rows_and_names_the_order(monkeypatch):
+def test_visualize_build_routes_marks_rows_and_names_the_order(monkeypatch):
     pd = pytest.importorskip("pandas")
     shown = []
     import IPython.display as ipy_display
 
     monkeypatch.setattr(ipy_display, "display", lambda *objects, **kw: shown.extend(objects))
-    agent02.show_build_routes(_table(pd, 0.05, 0.08, 0.008))
+    agent02.visualize_build_routes(_table(pd, 0.05, 0.08, 0.008))
     assert "(unexpected)" not in shown[0].data and "as usual" in shown[1].data
     shown.clear()
-    agent02.show_build_routes(_table(pd, 0.08, 0.05, 0.008))
+    agent02.visualize_build_routes(_table(pd, 0.08, 0.05, 0.008))
     assert "(unexpected)" in shown[0].data and "unexpected" in shown[1].data
     shown.clear()
-    agent02.show_build_routes(_table(pd, 0.05, 0.08, 0.008, names=False))
+    agent02.visualize_build_routes(_table(pd, 0.05, 0.08, 0.008, names=False))
     assert shown[0].data == T.CHECK_LINES["table_unnamed"].split(": ", 1)[1]
 
 
@@ -271,14 +317,37 @@ def test_build_route_times_within_ten_percent_are_a_tie_shown_as_unexpected():
 def test_saved_defaults_load_and_fit_the_model_elements():
     pytest.importorskip("ase")
     aimnet2_elements = {"H", "B", "C", "N", "O", "F", "Si", "P", "S", "Cl", "As", "Se", "Br", "I"}
-    molecule = agent02.load_default_molecule()
+    molecule = agent02.load_phenacetin()
     assert len(molecule) == 26 and molecule.get_chemical_formula() == "C10H13NO2"
     five = {agent02.load_molecule(name).get_chemical_formula() for name in agent02.MOLECULES}
     assert molecule.get_chemical_formula() not in five
-    default_set = agent02.load_default_set()
-    assert [len(a) for a in default_set] == [9, 11, 8]
-    for atoms in [molecule, *default_set]:
-        assert set(atoms.get_chemical_symbols()) <= aimnet2_elements
+    assert set(molecule.get_chemical_symbols()) <= aimnet2_elements
+    for name in ("ethanol", "pyridine", "urea"):  # kept as files; no loader reads them
+        assert (agent02.DATA_DIR / f"{name}.xyz").exists()
+
+
+def test_old_loader_names_are_gone():
+    for name in ("load_default_molecule", "load_default_set", "load_many",
+                 "show_fields", "show_batch_rows", "show_build_routes", "show_results", "show_store"):
+        assert not hasattr(agent02, name) and name not in agent02.__all__
+    everything = "".join("".join(c["source"]) for c in _cells())
+    assert not any(name in everything for name in ("load_default_molecule", "load_default_set", "load_many", "own_batch"))
+
+
+def test_loaders_print_one_line_each(capsys):
+    pytest.importorskip("rdkit")
+    agent02.load_molecule("caffeine")
+    agent02.load_molecule("capsaicin")
+    agent02.load_phenacetin()
+    agent02.load_rattled_molecules(1000)
+    assert capsys.readouterr().out.splitlines() == [
+        "load_molecule: caffeine, 24 atoms, built with RDKit from its SMILES string",
+        "load_molecule: capsaicin, 49 atoms, built with RDKit from its SMILES string",
+        "load_phenacetin: phenacetin, 26 atoms, built with RDKit from its SMILES string",
+        "load_rattled_molecules: 1,000 structures, the five lesson molecules in turn, 20 to 49 atoms each, 29,400 atoms in all, built with RDKit; every copy rattled by 0.02 Å",
+    ]
+    for loader in (agent02.load_molecule, agent02.load_phenacetin, agent02.load_rattled_molecules):
+        assert "built with RDKit" in loader.__doc__  # the docstring carries the printed line
 
 
 # ---------------------------------------------------------------------------
@@ -323,7 +392,7 @@ def test_saved_and_read_differ_when_the_values_differ(tmp_path):
     assert not verdict["same"] and verdict["differs"] == ["forces"]
 
 
-def test_show_store_last_line_for_new_and_appended_stores(tmp_path, monkeypatch):
+def test_visualize_store_last_line_for_new_and_appended_stores(tmp_path, monkeypatch):
     import IPython.display as ipy_display
 
     batch = _five_batch()
@@ -331,20 +400,20 @@ def test_show_store_last_line_for_new_and_appended_stores(tmp_path, monkeypatch)
         path, loaded = _store(tmp_path, f"v{appends}.zarr", batch, appends)
         shown = []
         monkeypatch.setattr(ipy_display, "display", lambda *objects, _s=shown, **kw: _s.extend(objects))
-        agent02.show_store(path, batch, loaded)
+        agent02.visualize_store(path, batch, loaded)
         assert shown[-1].data == T.STORE_EQUAL
         assert shown[0].data == T.STORE_COUNT.format(structures=5 * (appends + 1), atoms=147 * (appends + 1))
         assert "Unit" in shown[1].data and "eV/Å" in shown[1].data
 
 
-def test_show_store_alone_lists_the_structures(tmp_path, monkeypatch):
+def test_visualize_store_alone_lists_the_structures(tmp_path, monkeypatch):
     import IPython.display as ipy_display
 
     batch = _five_batch()
     path, _ = _store(tmp_path, "own.zarr", batch)
     shown = []
     monkeypatch.setattr(ipy_display, "display", lambda *objects, **kw: shown.extend(objects))
-    agent02.show_store(path)
+    agent02.visualize_store(path)
     assert all(header in shown[1].data for header in T.STORE_PER_STRUCTURE_HEADERS)
     assert shown[1].data.count("<tr>") == 6  # header and five structures
 
@@ -356,7 +425,7 @@ def test_field_table_has_a_unit_for_every_row_and_the_two_structure_and_atom_row
 
     shown = []
     monkeypatch.setattr(ipy_display, "display", lambda *objects, **kw: shown.extend(objects))
-    agent02.show_fields(AtomicData.from_atoms(agent02.load_molecule("caffeine")))
+    agent02.visualize_fields(AtomicData.from_atoms(agent02.load_molecule("caffeine")))
     table = shown[-1].data
     rows = [r for r in table.split("<tr>")[2:]]
     assert rows and all("<td style='text-align:left'>-</td>" not in r.split("</td>")[2] for r in rows)  # no row has the dash as its unit
@@ -377,7 +446,8 @@ def test_batch_check_accepts_any_order_of_the_five_molecules(tmp_path, capsys):
     order = ["ibuprofen", "caffeine", "aspirin", "paracetamol", "capsaicin"]
     _write(tmp_path, "batch.py", f"from nvalchemi.data import AtomicData, Batch\nmolecule_data = [AtomicData.from_atoms(helpers.load_molecule(n)) for n in {order}]\nbatch = Batch.from_data_list(molecule_data)")
     assert agent02_checks.run_check("batch", tmp_path) == 0
-    assert "batch: OK" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "batch: OK" in out and "load_molecule:" not in out  # the check's own loader calls print nothing
     _write(tmp_path, "batch.py", "from nvalchemi.data import AtomicData, Batch\nmolecule_data = [AtomicData.from_atoms(helpers.load_molecule(n)) for n in ['caffeine', 'aspirin']]\nbatch = Batch.from_data_list(molecule_data)")
     assert agent02_checks.run_check("batch", tmp_path) == 1
     out = capsys.readouterr().out
@@ -391,7 +461,6 @@ _SAMPLES = _NOTEBOOK_DIR.parent / "solutions" / "agent-02"
 
 
 def test_provisional_choices_have_their_current_values():
-    assert T.PROVISIONAL_BUILD_ROUTES_REPLACES_OWN_BATCH is True
     assert (T.PROVISIONAL_N_STRUCTURES, T.PROVISIONAL_WARMUPS, T.PROVISIONAL_TIMED_RUNS) == (1000, 1, 5)
     assert T.BUILD_ROUTE_TEXT["tensors"][1] == "quicker still, but nothing is filled in or checked for you"
     assert T.PROVISIONAL_TENSOR_FIELDS == ("positions", "atomic_numbers")
@@ -411,13 +480,13 @@ def test_build_routes_sample_follows_the_provisional_size_and_runs_without_a_gpu
         assert f'"{field}": ' in source
 
 
-def test_load_many_default_size_is_the_provisional_one():
+def test_load_rattled_molecules_default_size_is_the_provisional_one():
     import inspect
 
-    assert inspect.signature(agent02.load_many).parameters["n_structures"].default == T.PROVISIONAL_N_STRUCTURES
+    assert inspect.signature(agent02.load_rattled_molecules).parameters["n_structures"].default == T.PROVISIONAL_N_STRUCTURES
 
 
-def test_show_build_routes_prints_size_repeats_and_the_fields_of_the_tensor_route(monkeypatch):
+def test_visualize_build_routes_prints_size_repeats_and_the_fields_of_the_tensor_route(monkeypatch):
     pd = pytest.importorskip("pandas")
     import IPython.display as ipy_display
 
@@ -426,25 +495,25 @@ def test_show_build_routes_prints_size_repeats_and_the_fields_of_the_tensor_rout
     table = _table(pd, 0.05, 0.08, 0.008)
     table["structures"], table["atoms"], table["timed_runs"] = 1000, 29400, 5
     table["fields"] = ["atom_categories, atomic_masses, atomic_numbers, positions, velocities"] * 2 + ["atomic_numbers, positions"]
-    agent02.show_build_routes(table)
+    agent02.visualize_build_routes(table)
     assert shown[0].data == "One batch of 1,000 structures, 29,400 atoms; 5 timed builds per route."
     assert "from tensors (positions and atomic numbers only)" in shown[1].data
     assert "quicker still, but nothing is filled in or checked for you" in shown[1].data
     shown.clear()
     table.loc[2, "fields"] = "atom_categories, atomic_masses, atomic_numbers, positions, velocities"  # five fields given as tensors
-    agent02.show_build_routes(table)
+    agent02.visualize_build_routes(table)
     assert "positions and atomic numbers only" not in shown[1].data and "from tensors" in shown[1].data
     shown.clear()
-    agent02.show_build_routes(_table(pd, 0.05, 0.08, 0.008))  # no fields column, route names silent: no fields claimed
+    agent02.visualize_build_routes(_table(pd, 0.05, 0.08, 0.008))  # no fields column, route names silent: no fields claimed
     assert "positions and atomic numbers only" not in shown[0].data and "from tensors" in shown[0].data
     shown.clear()
     named = _table(pd, 0.05, 0.08, 0.008)  # no fields column, the tensor route's own name gives its fields
     named["route"] = named["route"].astype(str).str.replace("tensors", "tensors (positions and atomic numbers only)")
-    agent02.show_build_routes(named)
+    agent02.visualize_build_routes(named)
     assert "from tensors (positions and atomic numbers only)" in shown[0].data
     shown.clear()
     named["route"] = named["route"].str.replace("(positions and atomic numbers only)", "(positions, atomic numbers, masses)", regex=False)
-    agent02.show_build_routes(named)  # the name lists more fields: no mark
+    agent02.visualize_build_routes(named)  # the name lists more fields: no mark
     assert "positions and atomic numbers only" not in shown[0].data and "from tensors" in shown[0].data
 
 
@@ -518,3 +587,55 @@ def test_time_column_is_never_a_size_column_and_milliseconds_are_read_as_such():
     assert problems == ["table_no_times"]
     as_rows = table.to_dict("records")  # a list of rows is a table too
     assert agent02_checks.build_route_order(as_rows)["status"] == "usual"
+
+
+def test_visualize_helpers_print_the_quantities_of_the_analysis_as_text(tmp_path, monkeypatch, capsys):
+    import IPython.display as ipy_display
+
+    monkeypatch.setattr(ipy_display, "display", lambda *objects, **kw: None)
+    batch = _five_batch()
+    capsys.readouterr()
+    agent02.visualize_batch_rows(batch)
+    assert capsys.readouterr().out.strip() == "5 structures, 147 atom rows; atoms per molecule in batch order: caffeine 24, aspirin 21, ibuprofen 33, paracetamol 20, capsaicin 49; device cpu"
+    agent02.visualize_energy_and_forces(batch, batch.energy, batch.forces)
+    line = capsys.readouterr().out.strip()
+    assert line.startswith("energy (5, 1), forces (147, 3); energy [eV] and largest force [eV/Å] per molecule: caffeine -0.000, ") and line.count(";") == 5
+    path, loaded = _store(tmp_path, "p.zarr", batch)
+    agent02.visualize_store(path, batch, loaded)
+    line = capsys.readouterr().out.strip()
+    assert line.startswith("5 structures, 147 atoms; fields: ") and "forces (147, 3)" in line and line.endswith("read back equals saved")
+
+
+def test_results_helpers_live_in_visualize_and_are_reexported():
+    from helpers.visualize import agent02 as visualize
+
+    for name in VISUALIZE:
+        assert getattr(agent02, name) is getattr(visualize, name) and name in agent02.__all__
+        doc = getattr(visualize, name).__doc__
+        assert "Takes:" in doc and "Prints:" in doc  # the docstring says which names it takes and what it prints
+
+
+def test_visualize_module_lists_only_the_visualize_helpers():
+    from helpers.visualize import agent02 as visualize
+
+    assert sorted(visualize.__all__) == sorted(VISUALIZE)
+    public = [n for n in vars(visualize) if not n.startswith("_") and callable(getattr(visualize, n)) and getattr(getattr(visualize, n), "__module__", "") == visualize.__name__]
+    assert sorted(public) == sorted(VISUALIZE)
+    assert not hasattr(agent02, "batch_rows_inputs")
+
+
+def test_top_order_and_step_headings():
+    cells = _cells()
+    ids = [c["id"] for c in cells]
+    assert ids[:3] == ["a02-01", "a02-top", "a02-03"] and "a02-00" not in ids and "a02-02" not in ids
+    headings = [ln for c in cells for ln in "".join(c["source"]).split("\n") if ln.startswith("#### ")]
+    assert headings == [
+        "#### 🧪 Try it: from an xyz file to AtomicData",
+        "#### 🧪 Try it: five molecules in one Batch",
+        "#### 🧪 Try it: add a molecule of your own",
+        "#### 🧪 Try it: CPU first, or straight to the GPU",
+        "#### 🧪 Try it: one model call on the batch",
+        "#### 🧪 Try it: save the results with Zarr",
+    ]
+    validated = (_NOTEBOOK_DIR / "data" / "agent02" / "validated-results.md").read_text()
+    assert [ln[3:] for ln in validated.split("\n") if ln.startswith("## ")] == [h[5:] for h in headings]

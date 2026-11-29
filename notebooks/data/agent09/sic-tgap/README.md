@@ -40,7 +40,8 @@ Changes against the source (also in `cut/LICENSE`): frames of other types droppe
 renamed, virial and stress dropped; `source_index` added; gzip compression.
 
 Loader: `helpers.agent09.prepare_finetuning(device)` (training and held-out stores) and `helpers.agent09.load_starts(n)`
-(the MD starts).
+(the MD starts). Each prints one line on its data (what it is, the counts and sizes, the source) and the facts the
+agent needs, each on a line that starts `note for your agent:`; the docstrings carry the same text.
 
 ## Writing the cut again
 

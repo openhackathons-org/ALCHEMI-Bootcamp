@@ -26,8 +26,8 @@ import IPython.display as ipy_display
 from helpers import agent06
 from helpers import agent06_check as check
 from helpers import agent06_views as views
+from helpers.visualize import agent06 as visualize
 
-PLAN = _NOTEBOOK_DIR / "alchemi-agent-06-hooked-in-at-every-step.plan.md"
 NOTEBOOK = _NOTEBOOK_DIR / "alchemi-agent-06-hooked-in-at-every-step.ipynb"
 DATA = _NOTEBOOK_DIR / "data" / "agent06"
 SOLUTIONS = _NOTEBOOK_DIR.parent / "solutions" / "agent-06"
@@ -120,7 +120,7 @@ def _ns(**extra):
     ns = {
         "complexes": complexes,
         "fragment_a_sizes": list(SPLITS),
-        "run_settings": dict(temperature=1000.0, dt=1.0, friction=0.01, n_steps=N_STEPS),
+        "run_settings": dict(temperature=1000.0, dt=1.0, friction=0.01, n_steps=N_STEPS, seed=0),
     }
     ns.update(extra)
     return ns
@@ -146,14 +146,8 @@ def _built_in(name):
 
 
 # ---------------------------------------------------------------------------
-# The plan, the notebook and the contracts agree
+# The notebook and the contracts agree
 # ---------------------------------------------------------------------------
-
-
-def _plan_text() -> str:
-    if not PLAN.exists():
-        pytest.skip("plan file not present")
-    return PLAN.read_text()
 
 
 @pytest.fixture
@@ -165,9 +159,10 @@ def notebook_cells():
     return json.loads(NOTEBOOK.read_text())["cells"]
 
 
-def test_every_plan_table_matches_its_contract():
+def test_every_step_table_matches_its_contract(notebook_cells):
     found = {}
-    for row in re.finditer(r"\| output \| (.*?), in `agent06_work/(\w+)\.py` \|", _plan_text()):
+    text = "\n".join("".join(c["source"]) for c in notebook_cells if c["cell_type"] == "markdown")
+    for row in re.finditer(r"\| output +\| (.*?) \|\n\| file +\| `agent06_work/(\w+)\.py` \|", text):
         found[row.group(2)] = re.findall(r"`(\w+)`", row.group(1))
     assert set(found) == set(check.STEPS)
     for step, spec in check.STEPS.items():
@@ -187,23 +182,37 @@ def test_notebook_loads_the_step_files_in_order(notebook_cells):
 def test_every_helper_call_in_the_notebook_exists(notebook_cells):
     code = _code(notebook_cells)
     calls = set(re.findall(r"helpers\.(\w+)\(", code))
-    assert calls == set(agent06.__all__)
-    for name in calls:
+    assert calls == {"configure_tutorial", "make_work_dir", "prepare_complexes"}
+    assert "show_session" not in code
+    for name in agent06.__all__:
         assert callable(getattr(agent06, name)), name
 
 
-def test_notebook_calls_use_the_contract_names(notebook_cells):
-    code = _code(notebook_cells)
-    assert "helpers.plot_interaction(saved_step, interaction_energy, start_interaction_energy)" in code
-    assert "helpers.show_run(plain_store, plain_log)" in code
-    assert "helpers.plot_separation(saved_step, interaction_energy, separation, nearest_contact)" in code
-    assert "helpers.plot_displacement(plain_store, frozen_store, frozen_mask)" in code
-    assert "helpers.show_retired(stop_step, final_status, retire_store)" in code
+def test_result_helpers_are_visualize_functions_re_exported_with_the_contract_names():
+    import inspect
+
+    assert set(visualize.__all__) == {n for n in agent06.__all__ if n.startswith("visualize_")}
+    assert all(getattr(agent06, n) is getattr(visualize, n) for n in visualize.__all__)
+    assert not [n for n in agent06.__all__ if n.startswith(("plot_", "show_r", "compare_"))]
+    assert not any(hasattr(views, n) for n in ("plot_interaction", "plot_separation", "plot_displacement", "show_run", "show_retired"))
+    names = {n: list(inspect.signature(getattr(visualize, n)).parameters) for n in visualize.__all__}
+    assert names == {
+        "visualize_interaction_energy": ["saved_step", "interaction_energy", "start_interaction_energy"],
+        "visualize_frames_and_log": ["plain_store", "plain_log"],
+        "visualize_separation": ["saved_step", "interaction_energy", "separation", "nearest_contact"],
+        "visualize_displacement": ["plain_store", "frozen_store", "frozen_mask"],
+        "visualize_retired": ["stop_step", "final_status", "retire_store"],
+    }
+    produced = {name for spec in check.STEPS.values() for name in spec.names}
+    assert {p for ps in names.values() for p in ps} <= produced
+    for n in visualize.__all__:
+        doc = getattr(visualize, n).__doc__
+        assert "Takes" in doc and "Prints" in doc, n
 
 
 def test_notebook_has_no_saved_outputs_and_numbered_cell_ids(notebook_cells):
     cells = notebook_cells
-    assert all(re.fullmatch(r"a06-\d\d", c["id"]) for c in cells)
+    assert all(re.fullmatch(r"a06-(\d\d(-b|-ask)?|new-\d)", c["id"]) for c in cells)
     assert all(not c.get("outputs") and c.get("execution_count") is None for c in cells if c["cell_type"] == "code")
 
 
@@ -255,16 +264,25 @@ def test_no_helper_hands_out_a_looping_distance_function():
 # ---------------------------------------------------------------------------
 
 
-def test_show_session_text(capsys):
+def test_show_session_text(shown, capsys, monkeypatch):
+    lines = (
+        "notebook    notebooks/alchemi-agent-06-hooked-in-at-every-step.ipynb\n"
+        "helpers     from helpers import agent06 as helpers\n"
+        "work in     notebooks/agent06_work/\n"
+    )
+    guide = (_NOTEBOOK_DIR / "AGENT-GUIDE.md").read_text(encoding="utf-8")
+    monkeypatch.setattr(agent06, "_in_kernel", lambda: True)  # in a notebook: the guide is shown once, rendered
     agent06.show_session()
-    assert capsys.readouterr().out == (
-        "Give these to your agent when you start the session:\n"
-        "  notebook    notebooks/alchemi-agent-06-hooked-in-at-every-step.ipynb\n"
-        "  helpers     from helpers import agent06 as helpers\n"
-        "  work in     notebooks/agent06_work/\n"
-        "  check with  python -m helpers.agent06 check <step>\n"
-        "  each file   runs in a notebook cell (%load), after the earlier files\n"
-        "  always      run the check from notebooks/ after you write a file, and fix\n              what it reports; <step> is the file name without .py\n"
+    assert len(shown) == 1 and shown[0].data == guide
+    assert capsys.readouterr().out == lines
+    del shown[:]
+    monkeypatch.setattr(agent06, "_in_kernel", lambda: False)  # in a script: the guide is printed
+    agent06.show_session()
+    assert not shown
+    assert capsys.readouterr().out == guide + "\n" + (
+        "notebook    notebooks/alchemi-agent-06-hooked-in-at-every-step.ipynb\n"
+        "helpers     from helpers import agent06 as helpers\n"
+        "work in     notebooks/agent06_work/\n"
     )
 
 
@@ -276,6 +294,36 @@ def test_work_dir_is_notebooks_agent06_work(tmp_path, monkeypatch):
 
 def test_stop_step_convention_is_in_the_docstring():
     assert "-1" in agent06.prepare_complexes.__doc__
+
+
+def test_loader_line_names_the_data_sizes_and_source():
+    structures, names, _ = agent06.load_default_complexes()
+    line = agent06._data_line(structures, names)
+    assert line.startswith("prepare_complexes: three molecular complexes at their equilibrium geometries, ")
+    assert "25, 14 and 27 atoms" in line and "NCI Atlas" in line
+    assert all(name in line for name in names)
+    assert [n for n in agent06.AGENT_NOTES if "-1" in n] and "-1" in agent06.prepare_complexes.__doc__
+
+
+def test_every_step_has_solution_results_and_analysis_cells(notebook_cells):
+    code = [c for c in notebook_cells if c["cell_type"] == "code"][1:]
+    for spec in check.STEPS.values():
+        solution = next(c for c in code if f"%load agent06_work/{spec.file}" in "".join(c["source"]))
+        assert "".join(solution["source"]) == (
+            f"# your agent writes this step here\n# without MCP: %load agent06_work/{spec.file}"
+        )
+    ask = "🔍 Ask your agent to analyze the results."
+    ids = [c["id"] for c in notebook_cells]
+    for solution_id in ("a06-08", "a06-14", "a06-18", "a06-22"):
+        i = ids.index(solution_id)
+        assert ids[i + 1] == solution_id + "-ask" and "".join(notebook_cells[i + 1]["source"]) == ask
+        assert notebook_cells[i + 1]["cell_type"] == "markdown" and notebook_cells[i + 2]["cell_type"] == "code"
+        assert notebook_cells[i + 2]["id"] == {"a06-08": "a06-09", "a06-14": "a06-15", "a06-18": "a06-19", "a06-22": "a06-23"}[solution_id]
+        assert "".join(notebook_cells[i + 2]["source"]) == "# Analyze results - placeholder for agentic output"
+    text = "\n".join("".join(c["source"]) for c in notebook_cells)
+    assert "Done when" not in text and "| show" not in text and "Ask your agent to analyse" not in text
+    analysis = "*Your agent writes its analysis here. Without MCP, paste it from the chat.*"
+    assert sum("".join(c["source"]) == analysis for c in notebook_cells) == len(check.STEPS)
 
 
 # ---------------------------------------------------------------------------
@@ -325,6 +373,7 @@ def test_cpu_store_wrapper_is_installed_once(monkeypatch):
 
 def _texts(figure) -> list[str]:
     out = [t.get_text() for t in figure.texts]
+    out += [t.get_text() for legend in figure.legends for t in legend.get_texts()]
     for axis in figure.axes:
         out += [axis.get_title(loc=loc) for loc in ("left", "center", "right")]
         out += [axis.get_xlabel(), axis.get_ylabel()]
@@ -343,13 +392,14 @@ def _separation_inputs():
     return step, separation, nearest
 
 
-def test_separation_has_one_panel_per_complex_and_marks_the_peak():
+def test_separation_has_one_panel_per_complex_and_no_peak_marker():
     figure = views.build_separation_figure(*_separation_inputs())
     assert len(figure.axes) == 3
     texts = _texts(figure)
     assert {"pair one", "pair two", "pair three"} <= set(texts)
     assert {"fragment separation", "nearest contact", "MD step", "Distance [Å]"} <= set(texts)
-    assert {"3.10 Å", "3.76 Å", "2.50 Å"} <= set(texts)
+    assert not {"3.10 Å", "3.76 Å", "2.50 Å"} & set(texts)
+    assert not [line for axis in figure.axes for line in axis.lines if line.get_marker() == "o"]
 
 
 def test_separation_data_gives_the_largest_nearest_contact():
@@ -364,9 +414,10 @@ def test_separation_with_the_interaction_energy_has_two_rows_and_a_line():
     figure = views.build_separation_figure(step, separation, nearest, energy)
     assert len(figure.axes) == 6
     texts = _texts(figure)
-    assert {"Interaction energy", "Distance [Å]", "3.76 Å", "pair two"} <= set(texts)
+    assert {"Interaction energy", "Distance [Å]", "pair two"} <= set(texts) and "3.76 Å" not in texts
+    largest = views._listed(np.asarray(separation).max(axis=0), 2)
     assert views.separation_line(views.separation_data(step, separation, nearest)) == (
-        "Largest nearest contact: 3.10, 3.76 and 2.50 Å."
+        f"Largest separation: {largest} Å. Largest nearest contact: 3.10, 3.76 and 2.50 Å."
     )
     with pytest.raises(ValueError, match="on the same saved steps"):
         views.build_separation_figure(step, separation, nearest, energy[:5])
@@ -402,7 +453,7 @@ def test_interaction_without_a_known_unit_names_none_and_rejects_bad_shapes(monk
     assert views.read_unit(start[:2], start_ev) is None
     figure = views.build_interaction_figure(step, series * 1.5, start * 1.5)
     assert "Interaction energy" in _texts(figure)
-    assert views.interaction_line(views.interaction_data(step, series * 1.5, start * 1.5)).endswith("-13.8.")
+    assert views.interaction_line(views.interaction_data(step, series * 1.5, start * 1.5)).endswith(f"{start[-1] * 1.5:.2f}.")
     with pytest.raises(ValueError, match="saved steps, complexes"):
         views.build_interaction_figure(step, series.T, start)
     series[2, 1] = np.nan
@@ -433,6 +484,10 @@ def test_displacement_separates_frozen_and_free_atoms():
     texts = _texts(figure)
     assert {"plain run", "frozen run", "frozen atoms", "free atoms"} <= set(texts)
     assert "Distance from start [Å]" in texts
+    assert views.displacement_line(data) == (
+        "Largest distance from the first saved frame in the frozen run: frozen atoms 0.000 Å, "
+        f"free atoms {data['frozen'][:, ~mask].max():.3f} Å ({int(mask.sum())} of {mask.size} atoms frozen)."
+    )
 
 
 def test_displacement_rejects_a_mask_of_the_wrong_length():
@@ -445,7 +500,7 @@ def test_displacement_rejects_a_mask_of_the_wrong_length():
 def test_displacement_says_so_when_the_store_kept_one_state(shown):
     complexes = _complexes()
     same = _Store([np.repeat(c.positions[None], FRAMES, axis=0) for c in complexes])
-    views.plot_displacement(same, same, np.zeros(sum(COUNTS), dtype=bool))
+    visualize.visualize_displacement(same, same, np.zeros(sum(COUNTS), dtype=bool))
     assert len(shown) == 1 and shown[0].data == views.LABELS["same_frames"]
 
 
@@ -523,15 +578,15 @@ def test_public_plotters_show_one_picture_with_alt_text(shown):
     complexes = _complexes()
     step, separation, nearest = _separation_inputs()
     energy = np.linspace(-10.0, -4.0, 20)[:, None] * np.ones(3)
-    views.plot_interaction(step, energy, energy[0])
-    views.plot_separation(step, energy, separation, nearest)
-    views.plot_separation(step, separation, nearest)  # the three-argument form
+    visualize.visualize_interaction_energy(step, energy, energy[0])
+    visualize.visualize_separation(step, energy, separation, nearest)
+    visualize.visualize_separation(step, separation, nearest)  # the three-argument form
     mask = np.concatenate([np.arange(n) < s for n, s in zip(COUNTS, SPLITS)])
     store = _Store(_trajectories(complexes))
-    views.plot_displacement(store, store, mask)
+    visualize.visualize_displacement(store, store, mask)
     pictures = [item for item in shown if "<img " in getattr(item, "data", "")]
     lines = [item.data for item in shown if "<img " not in getattr(item, "data", "")]
-    assert len(pictures) == 4 and len(lines) == 3
+    assert len(pictures) == 4 and len(lines) == 4
     alts = (
         views.LABELS["interaction"]["alt"],
         views.LABELS["separation"]["alt_energy"],
@@ -543,7 +598,9 @@ def test_public_plotters_show_one_picture_with_alt_text(shown):
         assert f'alt="{alt}"' in item.data
         assert "max-width:920px" in item.data
     assert lines[0].startswith("Mean along the run: ")
-    assert lines[1] == lines[2] == "Largest nearest contact: 3.10, 3.76 and 2.50 Å."
+    assert lines[1] == lines[2] and lines[1].endswith("Largest nearest contact: 3.10, 3.76 and 2.50 Å.")
+    assert lines[1].startswith("Largest separation: ")
+    assert lines[3].startswith("Largest distance from the first saved frame in the frozen run: frozen atoms ")
 
 
 def test_figures_use_the_course_font_and_width():
@@ -552,19 +609,27 @@ def test_figures_use_the_course_font_and_width():
     label = figure.axes[0].xaxis.label
     with views._course_style():  # the family is resolved when the figure is drawn
         assert label.get_fontname() == "Open Sans"
-    assert label.get_fontsize() == pytest.approx(9.36)
+    tick = figure.axes[0].get_xticklabels()[0]
+    assert tick.get_fontsize() == pytest.approx(label.get_fontsize())  # ticks as large as the axis labels
+    assert tick.get_color() == label.get_color()  # and in the same colour
+    for axis in figure.axes:
+        assert not any(line.get_visible() for line in axis.get_xgridlines() + axis.get_ygridlines())  # no grid
     assert figure.axes[0].title.get_fontweight() == "bold"
 
 
-def test_show_run_and_show_retired_show_a_player_and_a_table(shown, monkeypatch):
+def test_frames_and_log_and_retired_show_a_player_and_a_table(shown, monkeypatch):
     monkeypatch.setattr(views, "_player", lambda frames, names: ("player", names))
     complexes = _complexes()
     store = _Store(_trajectories(complexes))
-    views.show_run(store, _log())
+    visualize.visualize_frames_and_log(store, _log())
     assert shown[0] == ("player", ["pair one", "pair two", "pair three"])
     assert "<table" in shown[1].data and "temperature" in shown[1].data
+    assert shown[2].data == (
+        "The log holds 60 records: 3 complexes at 20 logged steps, steps 0 to 190. "
+        f"The player shows {FRAMES} saved frames of each complex."
+    )
     del shown[:]
-    views.show_retired(np.array([-1, 60, -1]), np.array([0, 1, 0]), store)
+    visualize.visualize_retired(np.array([-1, 60, -1]), np.array([0, 1, 0]), store)
     assert "Retired at step" in shown[0].data and "ran to the end" in shown[0].data
     assert shown[1].data == "pair two was retired at step 60. The others ran to the end."
     assert shown[2][0] == "player"
@@ -1067,3 +1132,20 @@ def test_an_unexpected_line_follows_ok_and_the_check_exits_zero(tmp_path, capsys
     assert capsys.readouterr().out.splitlines() == lines
     monkeypatch.setattr(check, "check_step", lambda step, work_dir=None: ["retire: no complex was retired; lower your limit"])
     assert check.main(["check", "retire"]) == 1
+
+
+def test_result_lines_are_also_printed_as_plain_text(shown, capsys, monkeypatch):
+    monkeypatch.setattr(views, "_player", lambda frames, names: ("player", names))
+    complexes = _complexes()
+    step, separation, nearest = _separation_inputs()
+    energy = np.linspace(-10.0, -4.0, 20)[:, None] * np.ones(3)
+    visualize.visualize_interaction_energy(step, energy, energy[0])
+    visualize.visualize_separation(step, energy, separation, nearest)
+    mask = np.concatenate([np.arange(n) < s for n, s in zip(COUNTS, SPLITS)])
+    store = _Store(_trajectories(complexes))
+    visualize.visualize_displacement(store, store, mask)
+    visualize.visualize_retired(np.array([-1, 60, -1]), np.array([0, 1, 0]), store)
+    visualize.visualize_frames_and_log(store, _log())
+    printed = capsys.readouterr().out.splitlines()
+    markdown = [item.data for item in shown if type(item).__name__ == "Markdown"]
+    assert printed == markdown and len(printed) == 5

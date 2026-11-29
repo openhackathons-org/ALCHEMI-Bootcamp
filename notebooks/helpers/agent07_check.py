@@ -38,7 +38,9 @@ runs the check on a small study (for a CPU). Every line the check prints is in
 
 from __future__ import annotations
 
+import contextlib
 import functools
+import io
 import math
 import os
 import traceback
@@ -81,7 +83,7 @@ _SETUP = (
     "# of `temperature`, or at `nvt_steps`; NVE then runs `nve_steps` MD steps. `dt` is the timestep\n"
     "# in fs, `friction` the Langevin friction per fs.\n"
     "stage_settings = dict({settings})\n"
-    "trajectories, composed_model = helpers.prepare_study(\n"
+    "trajectories, composed_model = helpers.prepare_ncia_trajectories(\n"
     "    device, batch_multiplier=batch_multiplier)\n"
     "work_dir = helpers.make_work_dir()\n"
 )
@@ -255,7 +257,7 @@ def _same(a: list[torch.Tensor], b: list[torch.Tensor]) -> bool:
 def _finished(ns: dict, name: str, *, capacity: bool) -> list[str]:
     """Every trajectory once in ``name``; each batch within the capacity when ``capacity``."""
 
-    from . import agent07 as helpers
+    from .visualize import agent07 as views
 
     total = len(ns["trajectories"])
     if hasattr(ns[name], "read"):
@@ -264,8 +266,8 @@ def _finished(ns: dict, name: str, *, capacity: bool) -> list[str]:
         except Exception:
             return [LINES["read_stops"].format(name=name, got=type(ns[name]).__name__, error=_last_line())]
     try:
-        batches = helpers._batches(ns[name])
-        ids = helpers._ids(ns[name])
+        batches = views._batches(ns[name])
+        ids = views._ids(ns[name])
     except Exception:
         return [LINES["not_batches"].format(name=name, got=type(ns[name]).__name__)]
     distinct = int(torch.unique(ids).numel())
@@ -597,7 +599,8 @@ def check_step(step: str, work_dir: Path | None = None, size: str | None = None)
 
     work_dir = Path(work_dir or helpers.WORK_DIR)
     ns: dict[str, Any] = {"__name__": "__main__"}
-    exec(setup_source(size), ns)
+    with contextlib.redirect_stdout(io.StringIO()):  # the loader's lines are for the notebook
+        exec(setup_source(size), ns)
     return check_namespace(step, ns, work_dir)
 
 

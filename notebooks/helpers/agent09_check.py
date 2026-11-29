@@ -27,6 +27,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import io
 import os
 import sys
 import time
@@ -677,7 +678,8 @@ def _run_file(ns: dict, path: Path):
 
 def _setup_namespace() -> dict:
     ns: dict = {"__name__": "__main__"}
-    real_out, sys.stdout = sys.stdout, sys.stderr
+    # the setup cell's loader and session lines are for the notebook; a check prints none of them
+    real_out, sys.stdout = sys.stdout, io.StringIO()
     try:
         exec(_helpers().SETUP_CELL, ns)
         override = os.environ.get(_BUDGETS_VARIABLE)

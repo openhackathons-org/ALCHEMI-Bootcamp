@@ -39,9 +39,16 @@ def _code_cells() -> list[str]:
 # ---------------------------------------------------------------------------
 
 
+CELL_IDS = [
+    "a01-03", "a01-05", "a01-new-1", "a01-loop", "a01-06", "a01-07", "a01-08", "a01-09",
+    "a01-new-2", "a01-10", "a01-12", "a01-14", "a01-11", "a01-new-6", "a01-15",
+    "a01-12-ask", "a01-13", "a01-new-5", "a01-16", "a01-17", "a01-18",
+]  # the educator's polished copy, second pass of 28 Nov 2026
+
+
 def test_cell_ids_and_no_saved_outputs():
     cells = _cells()
-    assert [c["id"] for c in cells] == [f"a01-{n:02d}" for n in range(1, len(cells) + 1)]
+    assert [c["id"] for c in cells] == CELL_IDS
     assert all(not c["outputs"] and c["execution_count"] is None for c in cells if c["cell_type"] == "code")
 
 
@@ -49,7 +56,7 @@ def test_the_step_table_matches_the_contract():
     found: dict[str, list[str]] = {}
     for cell in _cells():
         text = "".join(cell["source"])
-        for row in re.finditer(r"\| output\s*\| (.*?), in `agent01_work/(\w+)\.py` \|", text):
+        for row in re.finditer(r"\| output\s*\| (.*?) \|\n\| file\s*\| `agent01_work/(\w+)\.py` \|", text):
             found[row.group(2)] = re.findall(r"`(\w+)`", row.group(1))
     assert set(found) == set(agent01_check.STEPS)
     for step, names in found.items():
@@ -61,21 +68,20 @@ def test_load_cells_name_the_contract_files():
     assert loads == [spec.file for spec in agent01_check.STEPS.values()]
 
 
-def test_setup_cell_has_the_four_planned_lines():
+def test_setup_cell_has_the_three_planned_lines():
     setup = next(c for c in _code_cells() if "make_work_dir" in c)
     lines = [ln.split("#")[0].strip() for ln in setup.splitlines()]
     assert [ln for ln in lines if ln] == [
         "from helpers import agent01 as helpers",
         "helpers.configure_tutorial()",
         "work_dir = helpers.make_work_dir()",
-        "helpers.show_session()",
     ]
     assert agent01_check.SETUP_CELL.splitlines() == [ln for ln in lines if ln][:3]
 
 
 def test_every_helper_call_in_the_notebook_exists():
     calls = set(re.findall(r"helpers\.(\w+)\(", "\n".join(_code_cells())))
-    assert calls == {"configure_tutorial", "make_work_dir", "show_session", "show_first_result"}
+    assert calls == {"configure_tutorial", "make_work_dir"}
     assert all(callable(getattr(agent01, name)) for name in calls)
 
 
@@ -83,28 +89,76 @@ def test_code_cells_start_with_a_comment_or_load():
     assert all(c.startswith(("# ", "%load ")) for c in _code_cells())
 
 
+def test_solution_load_and_analysis_cells_hold_the_spec_wording():
+    by_id = {c["id"]: "".join(c["source"]) for c in _cells()}
+    assert by_id["a01-12"] == "# your agent writes this step here\n# without MCP: %load agent01_work/first_prompt.py"
+    assert by_id["a01-new-6"] == "%load agent01_work/first_prompt.py"
+    assert by_id["a01-new-5"] == "*Your agent writes its analysis here. Without MCP, paste it from the chat.*"
+    assert by_id["a01-13"] == "# Analyze results - placeholder for agentic output"  # the results cell
+
+
+def test_section_5_is_the_heading_then_the_one_line_request():
+    cells = _cells()
+    ids = [c["id"] for c in cells]
+    heading = "".join(cells[ids.index("a01-15")]["source"])
+    assert heading.startswith("<h2 ") and heading.endswith("5. Analyze results</h2>")  # the paragraph is gone
+    assert "A result that runs is not yet a result you can trust." not in heading
+    ask = cells[ids.index("a01-12-ask")]
+    assert ask["cell_type"] == "markdown"
+    assert "".join(ask["source"]) == (
+        "🔍 Ask your agent to analyze the results."
+    )
+    assert ids[ids.index("a01-15") + 1 : ids.index("a01-15") + 3] == ["a01-12-ask", "a01-13"]
+
+
 # ---------------------------------------------------------------------------
 # The helper
 # ---------------------------------------------------------------------------
 
 
-def test_show_session_text(capsys):
+LESSON_LINES = (
+    "notebook    notebooks/alchemi-agent-01-meet-your-agent.ipynb\n"
+    "helpers     from helpers import agent01 as helpers\n"
+    "work in     notebooks/agent01_work/\n"
+)
+
+
+def test_show_session_in_a_kernel_renders_the_guide_once(capsys, monkeypatch):
+    shown = []
+    monkeypatch.setattr(ipy_display, "display", lambda *objs, **kw: shown.extend(objs))
+    monkeypatch.setattr(agent01, "_in_kernel", lambda: True)
     agent01.show_session()
-    assert capsys.readouterr().out == (
-        "Give these to your agent when you start the session:\n"
-        "  notebook    notebooks/alchemi-agent-01-meet-your-agent.ipynb\n"
-        "  helpers     from helpers import agent01 as helpers\n"
-        "  skills      nvalchemi-toolkit; prompt-check (skills/prompt-check/SKILL.md)\n"
-        "  work in     notebooks/agent01_work/\n"
-        "  check with  python -m helpers.agent01 check <step>\n"
-        "  each file   runs in a notebook cell (%load), after the earlier files\n"
-        "  always      run the check from notebooks/ after you write a file, and fix\n              what it reports; <step> is the file name without .py\n"
-    )
+    assert len(shown) == 1 and shown[0].data == (_NOTEBOOK_DIR / "AGENT-GUIDE.md").read_text()
+    assert capsys.readouterr().out == LESSON_LINES  # the guide is not printed a second time
 
 
-def test_the_prompt_check_skill_is_where_the_session_lines_say():
-    skill = _NOTEBOOK_DIR.parent / "skills" / "prompt-check" / "SKILL.md"
-    assert skill.read_text().startswith("---\nname: prompt-check\n")
+def test_show_session_in_a_script_prints_the_guide(capsys, monkeypatch):
+    shown = []
+    monkeypatch.setattr(ipy_display, "display", lambda *objs, **kw: shown.extend(objs))
+    monkeypatch.setattr(agent01, "_in_kernel", lambda: False)
+    agent01.show_session()
+    guide = (_NOTEBOOK_DIR / "AGENT-GUIDE.md").read_text()
+    assert shown == [] and capsys.readouterr().out == guide.rstrip("\n") + "\n\n" + LESSON_LINES
+
+
+def test_old_result_helper_and_prompt_check_are_gone():
+    assert not hasattr(agent01, "show_first_result")
+    source = (_NOTEBOOK_DIR / "helpers" / "agent01.py").read_text()
+    assert "prompt-check" not in source and "prompt_check" not in source
+
+
+@pytest.mark.parametrize("kind", ["atoms", "atomic_data"])
+def test_visualize_molecule_draws_the_shared_viewer_and_prints_one_line(kind, monkeypatch, capsys):
+    from helpers.visualize import agent01 as visualize01
+
+    assert agent01.visualize_molecule is visualize01.visualize_molecule  # re-exported, one function
+    shown = []
+    monkeypatch.setattr(ipy_display, "display", lambda *objs, **kw: shown.extend(objs))
+    agent01.visualize_molecule(_water_as(kind))
+    assert len(shown) == 1
+    assert "<iframe" in shown[0].data and "Interactive 3D structure: H2O" in shown[0].data
+    assert "AlchemiViewer.mountStructure" in shown[0].data  # the shared viewer draws it
+    assert capsys.readouterr().out == "H2O: 3 atoms\n"
 
 
 def test_make_work_dir_is_the_folder_the_notebook_loads_from():
@@ -138,21 +192,22 @@ def test_as_energy_takes_floats_arrays_and_tensors():
         assert agent01.as_energy(value) == pytest.approx(-2075.0677, abs=1e-3)
 
 
-@pytest.mark.parametrize("kind", ["atoms", "atomic_data"])
-def test_show_first_result_shows_the_view_and_one_energy_line(kind, monkeypatch):
-    import torch
+LOADER_LINES = [
+    "caffeine: one molecule, 24 atoms (C8H10N4O2), built with RDKit from its SMILES string",
+    'note for your agent: the molecule is neutral; its total charge is in atoms.info["charge"]',
+]
 
-    shown = []
-    monkeypatch.setattr(ipy_display, "display", lambda *objs, **kw: shown.extend(objs))
-    agent01.show_first_result(_water_as(kind), torch.tensor([[-2075.0677]], dtype=torch.float64))
-    assert len(shown) == 2
-    assert "<iframe" in shown[0].data and "Interactive 3D structure: H2O" in shown[0].data
-    assert shown[1].data == "**Energy:** -2075.0677 eV"
+
+def test_load_caffeine_prints_its_lines_and_its_docstring_carries_them(capsys):
+    agent01.load_caffeine()
+    assert capsys.readouterr().out.splitlines() == LOADER_LINES
+    assert all(line in agent01.load_caffeine.__doc__ for line in LOADER_LINES)
+    capsys.readouterr()
 
 
 def test_default_molecule_is_the_saved_caffeine():
-    atoms = agent01.load_default_molecule()
-    again = agent01.load_default_molecule()
+    atoms = agent01.load_caffeine()
+    again = agent01.load_caffeine()
     assert atoms.get_chemical_formula() == "C8H10N4O2" and len(atoms) == 24
     assert not atoms.get_pbc().any() and atoms.info == {"name": "caffeine", "charge": 0}
     assert (atoms.get_positions() == again.get_positions()).all() and atoms is not again
@@ -345,7 +400,7 @@ def test_every_line_the_check_prints_is_in_one_table():
     assert not re.search(r"(print|add|append)\(f?\"", body)  # no line is worded outside the table
 
 
-DEFAULT = "from helpers import agent01 as helpers\nmy_molecule = helpers.load_default_molecule()\n"
+DEFAULT = "from helpers import agent01 as helpers\nmy_molecule = helpers.load_caffeine()\n"
 
 
 def test_check_names_a_file_that_uses_dunder_file(tmp_path, capsys):
@@ -376,10 +431,10 @@ def test_check_notes_an_unexpected_energy_for_the_default_molecule(tmp_path, cap
     if kind == "atomic_data_shifted":
         text += "from nvalchemi.data import AtomicData\nmy_molecule.translate([5.0, 0, 0])\nmy_molecule = AtomicData.from_atoms(my_molecule)\n"
     code, out = _check(tmp_path, text + f"my_energy = {energy}\n", capsys)
-    expected = ["first_prompt: OK (2 names)"]
+    expected = LOADER_LINES * 2 + ["first_prompt: OK (2 names)"]  # the file runs twice; the check's own read prints nothing
     if note:
         expected.insert(
-            0,
+            4,
             f"first_prompt: unexpected: my_energy is {note}; AIMNet2 as Toolkit ships it gives -18517.4883 eV "
             "for the default molecule (the step still passes)",
         )
@@ -388,13 +443,13 @@ def test_check_notes_an_unexpected_energy_for_the_default_molecule(tmp_path, cap
 
 def test_check_adds_no_note_for_another_molecule_or_geometry(tmp_path, capsys):
     moved = DEFAULT + "my_molecule.positions[0] += 0.1\nmy_energy = -680.5003\n"
-    assert _check(tmp_path, moved, capsys) == (0, "first_prompt: OK (2 names)\n")
+    assert _check(tmp_path, moved, capsys) == (0, "\n".join(LOADER_LINES * 2 + ["first_prompt: OK (2 names)"]) + "\n")
     assert _check(tmp_path, WATER + "my_energy = -680.5003\n", capsys) == (0, "first_prompt: OK (2 names)\n")
 
 
 def test_check_fails_mace_mpa_0_on_the_default_molecule(tmp_path, capsys):
     code, out = _check(tmp_path, DEFAULT + STAND_IN + "model = mace('medium-mpa-0')\nmy_energy = -1.0\n", capsys)
-    assert (code, out.splitlines()) == (1, [MPA_LINE.format("medium-mpa-0")])
+    assert (code, out.splitlines()) == (1, LOADER_LINES * 2 + [MPA_LINE.format("medium-mpa-0")])
 
 
 def _aimnet2_weights() -> bool:

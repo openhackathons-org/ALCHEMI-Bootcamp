@@ -140,7 +140,9 @@ and loads it with `torchmd-net 3.1.0`, distributed under the MIT license. The
 model card gives Apache-2.0 for the weights.
 
 - [AceFF 2.0 model card](https://huggingface.co/Acellera/AceFF-2.0)
+- [AceFF model paper](https://arxiv.org/abs/2601.00581)
 - [TorchMD-Net source and MIT license](https://github.com/torchmd/torchmd-net)
+- [TorchMD-Net 2.0 paper](https://doi.org/10.1021/acs.jctc.4c00253)
 
 Checkpoint bytes stay outside the source repository.
 

@@ -6,7 +6,7 @@
 ``python -m helpers.agent04 check <step>`` runs the setup cell and the files of
 the earlier steps, then the step's file twice (a learner reruns a cell), in one
 namespace, as the notebook does after ``%load``. It then checks the names the
-step must leave behind and what the step's "Done when" promises, and prints one
+step must leave behind and what the step promises for its result helper, and prints one
 plain line per problem, or one OK line. A result off the expected relation is
 printed as "unexpected" after the OK line and the step still passes. The
 contracts hold the shapes and units, so the learner's prompt only needs the
@@ -213,7 +213,7 @@ def _interaction_kcal(energy: Any) -> np.ndarray:
 def _scan_mae(energy: Any) -> float:
     from . import agent04 as helpers
 
-    _, labels = helpers.load_nci_scans()
+    _, labels = helpers._nci_scans()
     ref = np.array([label["ref_ccsd_t_cbs"] for label in labels])
     return float(np.abs(_interaction_kcal(energy) - ref).mean())
 
@@ -248,7 +248,7 @@ def _charge_problems(batch: Any) -> list[str]:
     have = getattr(batch, "charge", None)
     if have is None:
         return []
-    atoms, _ = helpers.load_nci_scans()
+    atoms, _ = helpers._nci_scans()
     want = np.array([a.info.get("charge", 0) for a in atoms], dtype=float)
     lost = int((~np.isclose(_array(have).reshape(-1), want)).sum())
     return [LINES["charge_lost"].format(k=lost, n=len(want))] if lost else []
@@ -308,7 +308,7 @@ def _no_d3_plot_problems(ns: dict) -> list[str]:
     from .agent04_plots import interaction_curves_data
 
     try:
-        _, labels = helpers.load_nci_scans()
+        _, labels = helpers._nci_scans()
         data = interaction_curves_data(labels, base=ns["base_energy"], composed=ns["composed_energy"], no_d3=ns["no_d3_energy"])
         if "no_d3" not in data["lines"]:
             raise ValueError("no line for no_d3_energy")
@@ -356,7 +356,7 @@ def _check_conformers(ns: dict) -> list[str]:
     n, out = _conformer_count(ns)
     if n is None and out:
         return out
-    expected = len(helpers.load_dipeptide_grid())
+    expected = len(helpers._dipeptide_grid()[0])
     if n is not None and n != expected:
         out.append(LINES["conformer_loader"].format(got=n, n=expected))
     if n:

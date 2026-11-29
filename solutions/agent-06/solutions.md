@@ -33,12 +33,12 @@ Notes on the samples:
 - `interaction.py` records the interaction energy in kcal/mol with a hook of
   its own; the check also takes eV, kJ/mol and Hartree and reads the unit
   from the starting values.
-- All four runs start from rest with `random_seed=0`, so every later file
+- All four runs start from rest with the seed of `run_settings` (`seed=0`), so every later file
   follows the run of `interaction.py`: the distances of `separation_hook.py`
   sit on its `saved_step`, and `retire.py` follows the plotted trajectory.
-- `retire.py` uses a limit of 3.7 Å, read off the nearest-contact peaks of
-  the section 2 run on a CPU (3.36, 3.76 and 3.09 Å); propyne with methyl
-  azide is retired at step 490. Another device or seed gives other peaks and
+- `retire.py` uses a limit of 3.5 Å, read off the nearest-contact peaks of
+  the section 2 run (3.36, 3.76 and 3.09 Å, on a CPU and on the RTX PRO 6000
+  of the validated run); propyne with methyl azide is retired at step 440. Another device or seed gives other peaks and
   needs another limit.
 - `stop_step` holds -1 for a complex that ran to the end.
 - `plain_run.py` is the plain run alone: saved frames and a log, without the

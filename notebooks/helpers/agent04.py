@@ -5,8 +5,10 @@
 
 Loaders for the molecular-pair scans, the 205 NCIA complexes and the alanine
 dipeptide grid; the electrostatics term the learner's agent composes with
-AIMNet2; and the notebook's session and step-check entry points. Plotters and
-viewers live in ``agent04_plots``, the step contracts in ``agent04_check``.
+AIMNet2; and the notebook's session and step-check entry points. The result
+helpers, ``visualize_*``, live in ``visualize/agent04.py`` and are re-exported
+here; the figures they draw in ``agent04_plots``; the step contracts in
+``agent04_check``.
 """
 
 from __future__ import annotations
@@ -21,11 +23,11 @@ import torch
 from ase import Atoms
 from nvalchemi.models.base import BaseModelMixin, NeighborConfig, NeighborListFormat
 
-from .agent04_plots import (
-    plot_interaction_curves,
-    plot_ncia_accuracy,
-    show_conformers,
-    show_single_molecule_check,
+from .visualize.agent04 import (
+    visualize_conformers,
+    visualize_interaction_curves,
+    visualize_ncia_accuracy,
+    visualize_single_molecule_check,
 )
 from .common import configure_tutorial as _configure_tutorial
 from .model_support import DirectCoulombAdapter as _CourseDirectCoulombAdapter
@@ -43,17 +45,18 @@ __all__ = [
     "load_ncia_references",
     "make_work_dir",
     "model_checkpoint",
-    "plot_interaction_curves",
-    "plot_ncia_accuracy",
     "prepare_model_batch",
     "relax_settings",
-    "show_conformers",
     "show_session",
-    "show_single_molecule_check",
+    "visualize_conformers",
+    "visualize_interaction_curves",
+    "visualize_ncia_accuracy",
+    "visualize_single_molecule_check",
 ]
 
 WORK_DIR = Path(__file__).resolve().parents[1] / "agent04_work"
 NOTEBOOK = "notebooks/alchemi-agent-04-made-to-order.ipynb"
+AGENT_GUIDE = Path(__file__).resolve().parents[1] / "AGENT-GUIDE.md"
 DEFAULT_DIPEPTIDE = Path(__file__).resolve().parents[1] / "data" / "agent04" / "alanine-dipeptide-grid.extxyz"
 
 
@@ -74,16 +77,29 @@ def configure_tutorial() -> None:
 
 
 def show_session() -> None:
-    """Print what the learner gives their agent at the start of the session."""
+    """Show the agent guide, ``notebooks/AGENT-GUIDE.md``, once, then print the three lines of this lesson.
 
+    In a notebook kernel the guide is shown rendered; with no IPython kernel (a
+    script or the step check) its text is printed.
+    """
+
+    guide = AGENT_GUIDE.read_text()
+    try:
+        from IPython import get_ipython
+
+        kernel = get_ipython() is not None and getattr(get_ipython(), "kernel", None) is not None
+    except ImportError:
+        kernel = False
+    if kernel:
+        from IPython.display import Markdown, display
+
+        display(Markdown(guide))
+    else:
+        print(guide)
     print(
-        "Give these to your agent when you start the session:\n"
-        f"  notebook    {NOTEBOOK}\n"
-        "  helpers     from helpers import agent04 as helpers\n"
-        "  work in     notebooks/agent04_work/\n"
-        "  check with  python -m helpers.agent04 check <step>\n"
-        "  each file   runs in a notebook cell (%load), after the earlier files\n"
-        "  always      run the check from notebooks/ after you write a file, and fix\n              what it reports; <step> is the file name without .py"
+        f"notebook    {NOTEBOOK}\n"
+        "helpers     from helpers import agent04 as helpers\n"
+        "work in     notebooks/agent04_work/"
     )
 
 
@@ -135,15 +151,64 @@ class DirectCoulombAdapter(_CourseDirectCoulombAdapter):
 # --------------------------------------------------------------------------
 
 
+_NUMBER_WORDS = {2: "two", 3: "three", 4: "four", 5: "five", 10: "ten"}
+
+
+def _number_word(n: int) -> str:
+    return _NUMBER_WORDS.get(n, str(n))
+
+
+_NCI_SOURCE = "NCI Atlas (J. Řezáč and contributors, CC BY 4.0)"
+_CHARGE_NOTE = 'note for your agent: the total charge of each structure is in atoms.info["charge"]; keep it when you build the batch'
+_SCAN_CHARGE_NOTE = (
+    'note for your agent: the total charge of each structure (0 or -1) is in atoms.info["charge"]; keep it when you '
+    "build the batch"
+)
+_SCAN_REFERENCE_NOTE = (
+    "note for your agent: the reference interaction energies are in scan_labels[i]['ref_ccsd_t_cbs'], kcal/mol"
+)
+_GRID_ORDER_NOTE = (
+    "note for your agent: keep the loader's order in relaxed_conformers and conformer_energy; the map pairs each "
+    "start with its end by index"
+)
+
+
 def load_nci_scans() -> tuple[list[Atoms], list[dict]]:
     """Return ``(atoms_list, scan_labels)`` for the three molecular-pair scans.
 
+    load_nci_scans: three molecular pairs at ten separations, each point as the
+    pair AB and the molecules A and B; 90 structures of 4 to 25 atoms; NCI Atlas
+    (J. Řezáč and contributors, CC BY 4.0)
+
+    note for your agent: the total charge of each structure (0 or -1) is in atoms.info["charge"]; keep it when you build the batch
+
+    note for your agent: keep the loader's order; scan_labels points into it by index
+
+    note for your agent: the reference interaction energies are in scan_labels[i]['ref_ccsd_t_cbs'], kcal/mol
+
     ``atoms_list`` holds 90 structures in file order, AB, A, B for each of the
-    30 scan points; ``info["charge"]`` holds each fragment's total charge.
-    ``scan_labels`` has one dict per scan point, in the same order, with the
-    structure indices (``idx_ab``, ``idx_a``, ``idx_b``) and the references in
-    kcal/mol (``ref_ccsd_t_cbs``, ``ref_dft_d3``).
+    30 scan points. ``scan_labels`` has one dict per scan point, in the same
+    order, with the structure indices (``idx_ab``, ``idx_a``, ``idx_b``) and the
+    references in kcal/mol (``ref_ccsd_t_cbs``, ``ref_dft_d3``). The loader
+    prints the four lines above.
     """
+
+    atoms, labels = _nci_scans()
+    sizes = [len(a) for a in atoms]
+    pairs = len({l["system_id"] for l in labels})
+    print(
+        f"load_nci_scans: {_number_word(pairs)} molecular pairs at {_number_word(len(labels) // pairs)} separations, "
+        f"each point as the pair AB and the molecules A and B; {len(atoms)} structures of {min(sizes)} to "
+        f"{max(sizes)} atoms; {_NCI_SOURCE}"
+    )
+    print(_SCAN_CHARGE_NOTE)
+    print("note for your agent: keep the loader's order; scan_labels points into it by index")
+    print(_SCAN_REFERENCE_NOTE)
+    return atoms, labels
+
+
+def _nci_scans() -> tuple[list[Atoms], list[dict]]:
+    """``load_nci_scans`` without the printed lines, for the course's own checks and plots."""
 
     from .nci import load_nci_atlas
 
@@ -185,11 +250,28 @@ def _ncia() -> dict:
 
 
 def load_ncia() -> list[Atoms]:
-    """Return the 205 supported complexes as 615 structures, AB, A, B per complex."""
+    """Return the 205 supported complexes as 615 structures, AB, A, B per complex.
+
+    load_ncia: the 205 pairs of the NCIA250 set that this AIMNet2 checkpoint
+    covers, each as AB, A and B; 615 structures; NCI Atlas (J. Řezáč and
+    contributors, CC BY 4.0)
+
+    note for your agent: the total charge of each structure is in atoms.info["charge"]; keep it when you build the batch
+
+    note for your agent: keep the loader's order; the reference energies follow it
+
+    The loader prints the three lines above.
+    """
 
     structures = _ncia()["structures"]
     if len(structures) != 615:
         raise RuntimeError(f"expected 615 NCIA structures, got {len(structures)}")
+    print(
+        f"load_ncia: the {len(structures) // 3} pairs of the NCIA250 set that this AIMNet2 checkpoint covers, "
+        f"each as AB, A and B; {len(structures)} structures; {_NCI_SOURCE}"
+    )
+    print(_CHARGE_NOTE)
+    print("note for your agent: keep the loader's order; the reference energies follow it")
     return structures
 
 
@@ -351,22 +433,38 @@ def build_dipeptide_default() -> Path:
 def load_dipeptide_grid(n: int = 12) -> list[Atoms]:
     """Return alanine dipeptide starts on an ``n`` by ``n`` grid of backbone angles phi and psi.
 
-    The default, ``n=12``, is the saved file ``data/agent04/alanine-dipeptide-grid.extxyz``
-    (139 starts, 22 atoms each, neutral); other values of ``n`` are built.
-    ``info["phi"]`` and ``info["psi"]`` hold the target angles in degrees and
-    ``info["charge"]`` is 0. Starts with two atoms closer than 0.7 Å are dropped,
-    and the loader prints how many (5 of 144 at ``n=12``).
+    load_dipeptide_grid: 139 starting conformers of alanine dipeptide, 22 atoms
+    each, on a 12 by 12 grid of the backbone angles phi and psi (5 starts with
+    clashing atoms dropped); built with RDKit and ASE
+
+    note for your agent: keep the loader's order in relaxed_conformers and conformer_energy; the map pairs each start with its end by index
+
+    The default, ``n=12``, is the saved file ``data/agent04/alanine-dipeptide-grid.extxyz``;
+    other values of ``n`` are built. ``info["phi"]`` and ``info["psi"]`` hold
+    the target angles in degrees and ``info["charge"]`` is 0. Starts with two
+    atoms closer than 0.7 Å are dropped. The loader prints the two lines above,
+    with the counts of the grid it returns.
     """
+
+    kept, total = _dipeptide_grid(n)
+    print(
+        f"load_dipeptide_grid: {len(kept)} starting conformers of alanine dipeptide, {len(kept[0])} atoms each, "
+        f"on a {n} by {n} grid of the backbone angles phi and psi ({total - len(kept)} starts with clashing atoms "
+        "dropped); built with RDKit and ASE"
+    )
+    print(_GRID_ORDER_NOTE)
+    return kept
+
+
+def _dipeptide_grid(n: int = 12) -> tuple[list[Atoms], int]:
+    """``load_dipeptide_grid`` without the printed lines: the kept starts and the number of grid points."""
 
     if n == 12 and DEFAULT_DIPEPTIDE.exists():
         from ase.io import read
 
         kept = read(DEFAULT_DIPEPTIDE, index=":")
-        total = int(kept[0].info["grid_points"])
-    else:
-        kept, total = build_dipeptide_grid(n)
-    print(f"dipeptide grid: {len(kept)} of {total} starts kept ({total - len(kept)} with clashing atoms dropped)")
-    return kept
+        return kept, int(kept[0].info["grid_points"])
+    return build_dipeptide_grid(n)
 
 
 if __name__ == "__main__":

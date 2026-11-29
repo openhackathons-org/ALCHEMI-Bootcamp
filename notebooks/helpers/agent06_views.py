@@ -1,13 +1,13 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Result views of Agent 06, Hooked in at every step.
+"""Figures, tables and lines behind the result helpers of Agent 06, Hooked in at every step.
 
-``show_run`` and ``show_retired`` show a player of the saved frames and a
-table; ``plot_interaction``, ``plot_separation`` and ``plot_displacement`` draw
-to the course figure standard (light only, 920 px wide, Open Sans). A view
-that has something to say about its result prints one line under it. Each ``build_*`` and ``*_data``
-function is free of display calls, so the tests can read what a view shows.
+The result helpers themselves, ``visualize_*``, live in
+``helpers.visualize.agent06``; they draw to the course figure standard (light
+only, 920 px wide, Open Sans) with what this module builds. Each ``build_*``,
+``*_data`` and ``*_line`` function is free of display calls, so the tests can
+read what a helper shows.
 
 Every word on a figure or a table lives in ``LABELS``, in one place.
 """
@@ -32,7 +32,7 @@ N_COMPLEXES = 3
 
 # Energy units a learner may choose for the interaction energy: unit -> value of 1 eV in it.
 UNITS = {"kcal/mol": 23.060547830619, "eV": 1.0, "kJ/mol": 96.48533212331, "Hartree": 1.0 / 27.211386245988}
-LINE_DIGITS = {"Hartree": 4}  # decimals of an energy in the line under the plot; other units: 1
+LINE_DIGITS = {"Hartree": 4}  # decimals of an energy in the line under the plot; other units: 2
 UNIT_SLACK = 0.01  # relative; a start value within 1 % of the reference reads as that unit
 UNIT_FLOOR_EV = 0.2 / 23.060547830619  # or within 0.2 kcal/mol, whichever is larger
 
@@ -53,7 +53,7 @@ LABELS = {
         "nearest": "nearest contact",
         "alt": "Each panel follows one complex: its fragment separation and its nearest contact against the MD step.",
         "alt_energy": "Each column follows one complex: its interaction energy above, its fragment separation and its nearest contact below, against the MD step.",
-        "line": "Largest nearest contact: {peaks} Å.",
+        "line": "Largest separation: {separations} Å. Largest nearest contact: {peaks} Å.",
     },
     "displacement": {
         "plain": "plain run",
@@ -63,6 +63,7 @@ LABELS = {
         "frozen_atoms": "frozen atoms",
         "free_atoms": "free atoms",
         "alt": "How far each atom moved from its start, plain run beside frozen run.",
+        "line": "Largest distance from the first saved frame in the frozen run: frozen atoms {frozen} Å, free atoms {free} Å ({n_frozen} of {n_atoms} atoms frozen).",
     },
     "retired": {
         "complex": "Complex",
@@ -72,7 +73,11 @@ LABELS = {
         "none": "No complex was retired: every complex ran to the end.",
         "several": "Unexpected: {count} complexes were retired ({names}). The step retires one and lets the others run to the end.",
     },
-    "log": {"complex": "complex"},
+    "log": {
+        "complex": "complex",
+        "line": "The log holds {rows} records: {complexes} complexes at {steps} logged steps, steps {first} to {last}. "
+        "The player shows {frames} saved frames of each complex.",
+    },
     # shown in place of a result when the saved frames cannot show one
     "same_frames": "Every saved frame is the same: the store kept the last state of the run, not one state per saved step.",
 }
@@ -178,92 +183,47 @@ def _html_table(headers: list[str], rows: list[list[Any]]) -> str:
     return f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
 
 
-_PLAYER_HEIGHT = 300
-_PLAYER_SCRIPT = """
-const items = __ITEMS__;
-const colors = __COLORS__;
-const viewers = items.map(function (item, index) {
-  const viewer = $3Dmol.createViewer(document.getElementById('pane' + index), {backgroundColor: '#FFFFFF', antialias: true});
-  viewer.addModelsAsFrames(item.xyz, 'xyz');
-  viewer.setStyle({}, {sphere: {scale: 0.25, color: '#76B900'}, stick: {radius: 0.09, color: '#76B900'}});
-  Object.keys(colors).forEach(function (symbol) {
-    viewer.setStyle({elem: symbol}, {sphere: {scale: 0.25, color: colors[symbol]}, stick: {radius: 0.09, color: colors[symbol]}});
-  });
-  viewer.zoomTo();
-  viewer.zoom(0.8);
-  viewer.setFrame(0);
-  viewer.render();
-  return viewer;
-});
-const frames = __FRAMES__;
-const slider = document.getElementById('frame');
-const label = document.getElementById('label');
-const button = document.getElementById('play');
-let timer = null;
-function show(frame) {
-  slider.value = frame;
-  label.textContent = (frame + 1) + ' / ' + frames;
-  viewers.forEach(function (viewer) { viewer.setFrame(frame); viewer.render(); });
-}
-function stop() { clearInterval(timer); timer = null; button.textContent = '\u25B6'; }
-slider.addEventListener('input', function () { stop(); show(Number(slider.value)); });
-button.addEventListener('click', function () {
-  if (timer) { stop(); return; }
-  button.textContent = '\u23F8';
-  timer = setInterval(function () { show((Number(slider.value) + 1) % frames); }, __INTERVAL__);
-});
-show(0);
-"""
+_PLAYER_HEIGHT = 230  # px, the panel of each complex; the iframe grows to the player's height
 
 
 def player_html(frames: dict[str, Any], names: list[str], *, frame_interval_ms: int = 80) -> str:
-    """One document with a pane per complex, a play button and a slider over the saved frames.
+    """One document with a panel per complex, a play button and a slider over the saved frames.
 
-    The panes share one frame index, so the complexes are shown at the same
+    The panels share one frame index, so the complexes are shown at the same
     saved step. The only words in the player are the names of the complexes.
+    Drawn by the course viewer (``shared/alchemi-viewer``): playback eases
+    between saved frames and stops at the last one; each panel is framed so
+    the complex stays in view over every frame.
     """
-
-    import json
 
     from ase.data import chemical_symbols
 
-    from . import viewers
+    from . import viewers_three as three
+    from .viewers import _json_for_script
 
     items = []
-    for positions, numbers in zip(frames["positions"], frames["numbers"], strict=True):
-        symbols = [chemical_symbols[int(z)] for z in numbers]
-        blocks = []
-        for frame in positions:
-            rows = [f"{s} {x:.4f} {y:.4f} {z:.4f}" for s, (x, y, z) in zip(symbols, frame)]
-            blocks.append(f"{len(symbols)}\n\n" + "\n".join(rows) + "\n")
-        items.append({"xyz": "".join(blocks)})
-    count = len(frames["positions"][0])
-    script = (
-        _PLAYER_SCRIPT.replace("__ITEMS__", json.dumps(items).replace("</", "<\\/"))
-        .replace("__COLORS__", json.dumps(viewers._ELEMENT_COLORS))
-        .replace("__FRAMES__", str(count))
-        .replace("__INTERVAL__", str(int(frame_interval_ms)))
+    for name, positions, numbers in zip(names, frames["positions"], frames["numbers"], strict=True):
+        items.append(
+            {
+                "name": name,
+                "symbols": [chemical_symbols[int(z)] for z in numbers],
+                "frames": [np.round(np.asarray(frame, dtype=float), 4).tolist() for frame in positions],
+                "cell": None,
+                "cell_edges": [],
+            }
+        )
+    options = {
+        "height": _PLAYER_HEIGHT,
+        "frame_interval_ms": int(frame_interval_ms),
+        "step_word": "",
+        "fit_all_frames": True,
+        "theme": "light",
+    }
+    mount = (
+        "AlchemiViewer.mountPlayer(document.getElementById('root'),"
+        f"{_json_for_script(items)},{_json_for_script(options)});" + three._THEME_TO_BODY + three._AUTO_HEIGHT
     )
-    panes = "".join(
-        f'<div style="flex:1 1 0;min-width:0"><div style="font:13px Open Sans,Helvetica,Arial,sans-serif;'
-        f'color:#1A1A1A;padding:0 0 4px 2px">{escape(name)}</div>'
-        f'<div id="pane{k}" style="position:relative;width:100%;height:{_PLAYER_HEIGHT - 70}px;'
-        f'border:1px solid #D8D8D8;border-radius:4px;box-sizing:border-box"></div></div>'
-        for k, name in enumerate(names)
-    )
-    return (
-        "<!doctype html><html><head><meta charset='utf-8'><style>html,body{margin:0;background:#FFFFFF;overflow:hidden}*{box-sizing:border-box}"
-        "</style></head><body>"
-        f"{viewers._bundle_preamble()}"
-        f'<div style="display:flex;gap:10px">{panes}</div>'
-        '<div style="display:flex;align-items:center;gap:10px;padding:8px 2px 0;'
-        'font:13px Open Sans,Helvetica,Arial,sans-serif;color:#1A1A1A">'
-        '<button id="play" style="width:34px;height:26px;border:1px solid #B8B8B8;border-radius:4px;'
-        'background:#FFFFFF;cursor:pointer">&#9654;</button>'
-        f'<input id="frame" type="range" min="0" max="{count - 1}" value="0" style="flex:1 1 auto;accent-color:#76B900">'
-        '<span id="label" style="min-width:70px;text-align:right"></span></div>'
-        f"<script>{script}</script></body></html>"
-    )
+    return three._viewer_document("<div id='root'></div>", mount)
 
 
 def _player(frames: dict[str, Any], names: list[str]):
@@ -276,8 +236,8 @@ def _player(frames: dict[str, Any], names: list[str]):
         warnings.simplefilter("ignore", UserWarning)  # IPython suggests IFrame for the player's srcdoc
         return HTML(
             f'<iframe title="{escape(", ".join(names), quote=True)}" srcdoc="{escape(document, quote=True)}" '
-            f'style="display:block;width:100%;max-width:{DISPLAY_PX}px;height:{_PLAYER_HEIGHT}px;border:0;'
-            'background:#FFFFFF;" loading="eager"></iframe>'
+            f'style="display:block;width:100%;max-width:{DISPLAY_PX}px;height:{_PLAYER_HEIGHT + 90}px;border:0;'
+            'background:transparent;" loading="eager"></iframe>'
         )
 
 
@@ -292,8 +252,24 @@ def _show_player(store: Any) -> None:
 
 
 # --------------------------------------------------------------------------
-# show_run
+# the log
 # --------------------------------------------------------------------------
+
+
+def log_line(table, store: Any) -> str:
+    """The line under the log: records, logged steps, first and last step, and the saved frames per complex."""
+
+    steps = sorted(set(int(v) for v in table["step"])) if "step" in table.columns else []
+    complexes = table["graph_idx"].nunique() if "graph_idx" in table.columns else N_COMPLEXES
+    frames = store_frames(store)["positions"][0].shape[0]
+    return LABELS["log"]["line"].format(
+        rows=len(table),
+        complexes=complexes,
+        steps=len(steps),
+        first=steps[0] if steps else "-",
+        last=steps[-1] if steps else "-",
+        frames=frames,
+    )
 
 
 def log_table(plain_log: Any):
@@ -327,22 +303,8 @@ def log_table(plain_log: Any):
     return table
 
 
-def show_run(plain_store, plain_log) -> None:
-    """Play the saved frames of the plain run and show its log as a table.
-
-    ``plain_store`` holds the three complexes at every saved step.
-    ``plain_log`` is the log, as a DataFrame or as the path of the CSV file:
-    one row per complex at each logged step.
-    """
-
-    from IPython.display import HTML, display
-
-    _show_player(plain_store)
-    display(HTML(log_table(plain_log).to_html(index=False, max_rows=12, border=0)))
-
-
 # --------------------------------------------------------------------------
-# plot_interaction
+# interaction energy
 # --------------------------------------------------------------------------
 
 
@@ -400,7 +362,7 @@ def interaction_data(saved_step, interaction_energy, start_interaction_energy) -
 def interaction_line(data: dict[str, Any]) -> str:
     """The line under the plot: the mean of each complex along the run and its starting value."""
 
-    digits = LINE_DIGITS.get(data["unit"], 1)
+    digits = LINE_DIGITS.get(data["unit"], 2)
     return LABELS["interaction"]["line"].format(
         means=_listed(data["mean"], digits), starts=_listed(data["start"], digits), unit=data["unit"] or ""
     ).replace(" .", ".")
@@ -431,24 +393,8 @@ def _interaction_figure(data: dict[str, Any]):
     return figure
 
 
-def plot_interaction(saved_step, interaction_energy, start_interaction_energy) -> None:
-    """Plot the interaction energy of each complex against the MD step, one panel per complex.
-
-    ``saved_step`` has shape (saved steps,); ``interaction_energy`` has shape
-    (saved steps, complexes); ``start_interaction_energy`` has shape
-    (complexes,), the value at the starting structure, drawn as a dashed line.
-    Any of kcal/mol, eV, kJ/mol or Hartree: the axis names the unit the values are in.
-    """
-
-    from IPython.display import Markdown, display
-
-    data = interaction_data(saved_step, interaction_energy, start_interaction_energy)
-    _show(_interaction_figure(data), LABELS["interaction"]["alt"])
-    display(Markdown(interaction_line(data)))
-
-
 # --------------------------------------------------------------------------
-# plot_separation
+# separation
 # --------------------------------------------------------------------------
 
 
@@ -480,37 +426,28 @@ def separation_data(saved_step, separation, nearest_contact, interaction_energy=
         "names": complex_names(sep.shape[1]),
         "peak_step": step[peak_index],
         "peak": near.max(axis=0),
+        "largest_separation": sep.max(axis=0),
     }
 
 
 def separation_line(data: dict[str, Any]) -> str:
-    """The line under the plot: the largest nearest contact of each complex."""
+    """The line under the plot: the largest separation and the largest nearest contact of each complex."""
 
-    return LABELS["separation"]["line"].format(peaks=_listed(data["peak"], 2))
+    return LABELS["separation"]["line"].format(
+        separations=_listed(data["largest_separation"], 2), peaks=_listed(data["peak"], 2)
+    )
 
 
 def _distance_panel(axis, data: dict[str, Any], k: int) -> None:
     labels = LABELS["separation"]
     axis.plot(data["step"], data["separation"][:, k], color=GREY, label=labels["separation"])
     axis.plot(data["step"], data["nearest_contact"][:, k], color=GREEN, label=labels["nearest"])
-    axis.plot([data["peak_step"][k]], [data["peak"][k]], "o", color=GREEN, markeredgecolor=INK)
-    axis.annotate(
-        f"{data['peak'][k]:.2f} Å",
-        xy=(data["peak_step"][k], data["peak"][k]),
-        xytext=(0, 7),
-        textcoords="offset points",
-        ha="center",
-        va="bottom",
-        fontsize=7.92,
-        color=INK,
-    )
     axis.set_xlabel(labels["xlabel"])
 
 
 def build_separation_figure(saved_step, separation, nearest_contact, interaction_energy=None):
     """One column per complex: fragment separation and nearest contact against the MD step.
 
-    A marker and a value in Å show the largest nearest contact of each complex.
     With ``interaction_energy`` a row above shows it on the same steps.
     """
 
@@ -539,35 +476,13 @@ def _separation_figure(data: dict[str, Any]):
         for k, axis in enumerate(axes[0]):
             axis.set_title(data["names"][k])
         distance_axes[0].set_ylabel(labels["ylabel"])
-        distance_axes[0].legend(loc="upper left")
+        handles, names = distance_axes[0].get_legend_handles_labels()
+        figure.legend(handles, names, loc="outside upper center", ncol=len(names))
     return figure
 
 
-def plot_separation(saved_step, interaction_energy, separation, nearest_contact=None) -> None:
-    """Plot the interaction energy and both distances of each complex against the MD step.
-
-    ``saved_step`` has shape (saved steps,); ``interaction_energy``,
-    ``separation`` and ``nearest_contact`` have shape (saved steps, complexes),
-    the distances in Å. One column per complex: the interaction energy above,
-    the two distances below. The marked value is the largest nearest contact of
-    that complex; the line under the plot lists the three.
-
-    Called with three arguments, ``plot_separation(saved_step, separation,
-    nearest_contact)``, it draws the two distances alone.
-    """
-
-    from IPython.display import Markdown, display
-
-    if nearest_contact is None:  # the three-argument form: no interaction energy
-        interaction_energy, separation, nearest_contact = None, interaction_energy, separation
-    data = separation_data(saved_step, separation, nearest_contact, interaction_energy)
-    alt = LABELS["separation"]["alt" if interaction_energy is None else "alt_energy"]
-    _show(_separation_figure(data), alt)
-    display(Markdown(separation_line(data)))
-
-
 # --------------------------------------------------------------------------
-# plot_displacement
+# displacement
 # --------------------------------------------------------------------------
 
 
@@ -622,24 +537,19 @@ def _displacement_figure(data: dict[str, Any]):
     return figure
 
 
-def plot_displacement(plain_store, frozen_store, frozen_mask) -> None:
-    """Plot how far each atom moved from its start, plain run beside frozen run.
+def displacement_line(data: dict[str, Any]) -> str:
+    """The line under the plot: the largest distance of a frozen and of a free atom in the frozen run."""
 
-    ``frozen_mask`` is boolean with one entry per atom of the batch, True for a
-    frozen atom. Both stores hold the three complexes at every saved step.
-    """
-
-    from IPython.display import Markdown, display
-
-    data = displacement_data(plain_store, frozen_store, frozen_mask)
-    if data["same_frames"]:
-        display(Markdown(LABELS["same_frames"]))
-        return
-    _show(_displacement_figure(data), LABELS["displacement"]["alt"])
+    moved, mask = data["frozen"], data["mask"]
+    frozen = float(moved[:, mask].max()) if mask.any() else 0.0
+    free = float(moved[:, ~mask].max()) if (~mask).any() else 0.0
+    return LABELS["displacement"]["line"].format(
+        frozen=f"{frozen:.3f}", free=f"{free:.3f}", n_frozen=int(mask.sum()), n_atoms=int(mask.size)
+    )
 
 
 # --------------------------------------------------------------------------
-# show_retired
+# retired
 # --------------------------------------------------------------------------
 
 
@@ -669,21 +579,3 @@ def retired_line(stop_step) -> str:
     if len(retired) == 1:
         return labels["one"].format(name=names[retired[0]], step=int(step[retired[0]]))
     return labels["several"].format(count=len(retired), names=", ".join(names[k] for k in retired))
-
-
-def show_retired(stop_step, final_status, retire_store) -> None:
-    """Show which complex was retired and when, and play the saved frames.
-
-    ``stop_step`` holds one MD step per complex, ``-1`` for a complex that ran
-    to the end. ``final_status`` holds the status of each complex after the
-    run. ``retire_store`` holds the three complexes at every saved step. A line
-    under the table says what happened; it starts with "Unexpected" when the
-    number of retired complexes is not one.
-    """
-
-    from IPython.display import HTML, Markdown, display
-
-    labels = LABELS["retired"]
-    display(HTML(_html_table([labels["complex"], labels["step"]], retired_rows(stop_step, final_status))))
-    display(Markdown(retired_line(stop_step)))
-    _show_player(retire_store)

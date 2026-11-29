@@ -4,8 +4,9 @@
 """Result views of Agent 08, Paths of least resistance, batched.
 
 Every plot has two layers: a ``build_*`` function that returns a Matplotlib
-figure (used by the tests) and the public function that shows it as one
-920 px picture. Tables are shown as tables. The 3D views use the course
+figure (used by the tests) and a ``visualize_*`` function in
+``helpers.visualize.agent08`` that shows it as one 920 px picture. Tables are
+shown as tables. ``show_reactions`` shows the loaded data, not a result. The 3D views use the course
 viewer (``shared/alchemi-viewer``), light only.
 
 The views accept what a learner's agent returns: tensors or arrays, energies
@@ -27,11 +28,7 @@ from typing import Any
 import numpy as np
 
 __all__ = [
-    "plot_energy_profiles",
-    "show_neb_log",
-    "show_paths",
     "show_reactions",
-    "show_saddle_table",
 ]
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -83,6 +80,9 @@ LABELS = {
         "count": "Imaginary modes",
         "force": "Largest force",
         "energy": "Energy",
+        # the energy column is shown relative to image 0 of its path (the reactant end), in kcal/mol
+        "relative_energy": "Relative energy [kcal/mol]",
+        "relative_number": "{value:.2f}",
         "frequency": "frequency",
         "eigenvalue": "eigenvalue",
         "number": "{value:.4f}",  # one format for every number that is not a whole number
@@ -90,6 +90,31 @@ LABELS = {
         "no_image": "saddle_table has no column with the image number of each row.",
         "none": "unexpected: no image of {path} is a saddle point in this table",
         "several": "unexpected: {count} images of {path} are saddle points in this table",
+    },
+    "hop": {
+        "xlabel": "Path length [Å]",
+        "ylabel": "Energy [eV]",
+        "title": "Vacancy hop in copper: barrier {barrier:.2f} eV",
+        "alt": "The energy of each image of the copper vacancy hop, relative to the first image, in eV, "
+        "against the minimum-image path length in Å. The highest image is marked.",
+        "name": "copper vacancy hop",
+        "player_title": "The images of the copper vacancy hop",
+    },
+    # One plain line under each view with the quantities its analysis task asks for, so that an agent
+    # that does not run cells reads them from the cell's output.
+    "lines": {
+        "paths": "paths: {count} in one Batch; images per path: {items}",
+        "paths_item": "{name} {images}",
+        "neb_log": "stopped at step (first step finished): {items}",
+        "neb_log_item": "{name} {step}",
+        "profiles": "barriers: {items}",
+        "profiles_item": "{name} {ev:.4f} eV ({kcal:.2f} kcal/mol), converged {flag}",
+        "saddle": "saddle points (images marked yes): {items}",
+        "saddle_item": "{name} image {images}",
+        "saddle_item_count": "{name} image {images} (imaginary modes: {count})",
+        "saddle_none": "{name} none",
+        "saddle_unread": "saddle_table has no path or no yes-or-no column, so no saddle point is listed",
+        "hop": "vacancy hop in copper: barrier {barrier:.2f} eV",
     },
 }
 
@@ -239,13 +264,10 @@ def _title(name: str, extra: str = "") -> str:
 # ---------------------------------------------------------------------------
 
 _VIEW_CSS = (
-    "#root{font-family:'NVIDIA Sans','Helvetica Neue',Arial,sans-serif;font-size:13px;color:#1A1A1A}"
     ".a08-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}"
-    ".a08-card{border:1px solid #D4D4D4;border-radius:10px;padding:8px}"
-    ".a08-card>strong{display:block;margin:0 2px 6px;font-weight:700}"
+    "@media (max-width:640px){.a08-grid{grid-template-columns:minmax(0,1fr)}}"
     ".a08-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}"
-    ".a08-end>span{display:block;margin:4px 2px 0;font-size:12px;color:#6F6F6F}"
-    ".av-readout{display:none}"
+    ".a08-end .av-muted{display:block;margin:4px 2px 0}"
 )
 
 
@@ -270,6 +292,54 @@ def _view_frame(reference: np.ndarray):
     origin = reference.mean(axis=0)
     rotation = _viewing_rotation(reference)
     return lambda points: _to_view_frame(np.asarray(points, dtype=float), origin, rotation)
+
+
+# A bowl that flips (corannulene) is shown side-on. The viewer faces the two broadest axes of a molecule to
+# the camera, which shows a bowl from above, so its flip is hidden. A path whose ends differ mostly along
+# their thinnest axis, in a molecule of at least SIDE_ON_ATOMS atoms, is turned here instead: the thinnest
+# axis (the bowl axis) points up the screen and one in-plane axis across it. The view then keeps this turn
+# (the viewer's lab frame, as for crystals). Ammonia's umbrella flip moves along its thinnest axis too; the
+# atom count keeps it, and every other molecule, on the viewer's own turn.
+SIDE_ON_ATOMS = 12
+SIDE_ON_SHARE = 0.8  # share of the squared motion between the ends that lies along the thinnest axis
+SIDE_ON_LEAN = 12.0  # degrees
+_LAB_BOX = 60.0  # Å; the player takes the lab frame from a cell, so a side-on path sits in the middle of this box
+
+
+def _side_on_turn(first: np.ndarray, last: np.ndarray):
+    """The turn that shows a flipping bowl side-on, for both ends and every image; None for any other path.
+
+    Returns a function from positions (n, 3) to turned positions, centred on the two ends. Lab frame of the
+    viewer: x to the right, z up the screen, -y toward the camera. The reactant bowl opens upward.
+    """
+
+    first, last = np.asarray(first, dtype=float), np.asarray(last, dtype=float)
+    if len(first) < SIDE_ON_ATOMS:
+        return None
+    both = np.vstack([first, last])
+    centre = both.mean(axis=0)
+    _, axes = np.linalg.eigh(np.cov((both - centre).T))  # eigenvalues ascending: axes[:, 0] is the thinnest
+    motion = last - first
+    total = float((motion**2).sum())
+    if total == 0.0 or float(((motion @ axes[:, 0]) ** 2).sum()) / total < SIDE_ON_SHARE:
+        return None
+    up = axes[:, 0]
+    # the reactant opens upward: atoms far from the axis (the rim) sit higher than atoms near it (the hub)
+    rel = first - centre
+    height = rel @ up
+    radial = np.linalg.norm(rel - np.outer(height, up), axis=1)
+    if np.corrcoef(radial, height)[0, 1] < 0:
+        up = -up
+    # across the screen: the direction of the first atom in the plane, so the turn does not depend on the solver
+    across = rel[0] - (rel[0] @ up) * up
+    across = across / np.linalg.norm(across) if np.linalg.norm(across) > 1e-6 else axes[:, 2]
+    depth = np.cross(up, across)  # x cross y = z, so (across, depth, up) is right-handed
+    rotation = np.vstack([across, depth, up])
+    # The viewer's camera looks about 23° down; lean the bowl axis back by SIDE_ON_LEAN so the bowl shows
+    # nearly edge-on, its curve in profile, with a little of its inside still in view.
+    c, s = np.cos(np.radians(SIDE_ON_LEAN)), np.sin(np.radians(SIDE_ON_LEAN))
+    rotation = np.array([[1.0, 0.0, 0.0], [0.0, c, s], [0.0, -s, c]]) @ rotation
+    return lambda points: (np.asarray(points, dtype=float) - centre) @ rotation.T
 
 
 def _iframe(body: str, mount: str, *, title: str, height: int) -> str:
@@ -297,22 +367,29 @@ def reactions_markup(reactants, products, reaction_names) -> str:
     words = LABELS["reactions"]
     cards, mounts = [], []
     for k, (name, a, b) in enumerate(zip(names, reactants, products)):
-        turn = _view_frame(a.positions)
+        side_on = _side_on_turn(a.positions, b.positions)
+        turn = side_on or _view_frame(a.positions)
         cards.append(
-            f"<div class='a08-card'><strong>{escape(name)}</strong><div class='a08-pair'>"
-            f"<div class='a08-end'><div id='r{k}'></div><span>{escape(words['reactant'])}</span></div>"
-            f"<div class='a08-end'><div id='p{k}'></div><span>{escape(words['product'])}</span></div>"
+            f"<div class='av-card a08-card'><div class='av-head'><strong>{escape(name)}</strong></div><div class='a08-pair'>"
+            f"<div class='a08-end'><div id='r{k}'></div><span class='av-muted'>{escape(words['reactant'])}</span></div>"
+            f"<div class='a08-end'><div id='p{k}'></div><span class='av-muted'>{escape(words['product'])}</span></div>"
             "</div></div>"
         )
-        for slot, atoms, word in ((f"r{k}", a, words["reactant"]), (f"p{k}", b, words["product"])):
-            data = _structure_json(f"{name}, {word}", atoms, turn(atoms.positions))
+        ends = [np.round(turn(atoms.positions), 4) for atoms in (a, b)]
+        both = [end.tolist() for end in ends]  # one turn for both ends of a reaction
+        for slot, atoms, word, shown in ((f"r{k}", a, words["reactant"], ends[0]), (f"p{k}", b, words["product"], ends[1])):
+            data = _structure_json(f"{name}, {word}", atoms, shown)
+            options = {"height": 150, "theme": "light", "orient_frames": both}
+            if side_on is not None:  # the viewer keeps the side-on turn (lab frame); no cell is drawn
+                data["periodic"] = True
+                del options["orient_frames"]
             mounts.append(
                 f"AlchemiViewer.mountStructure(document.getElementById('{slot}'),"
-                f"{_json_for_script(data)},{{height:150,theme:\"light\"}});"
+                f"{_json_for_script(data)},{_json_for_script(options)});"
             )
     rows = (len(names) + 1) // 2
     return _iframe(
-        f"<div class='a08-grid'>{''.join(cards)}</div>",
+        f"<div class='av-structure av-light a08-root'><div class='a08-grid'>{''.join(cards)}</div></div>",
         "".join(mounts),
         title=words["title"],
         height=rows * 220,
@@ -345,41 +422,38 @@ def paths_player_markup(paths, reaction_names) -> str:
     longest = max(len(frames) for frames in images)
     items = []
     for name, frames in zip(names, images):
-        turn = _view_frame(frames[0].positions)
-        shown = [np.round(turn(frame.positions), 4).tolist() for frame in frames]
+        side_on = _side_on_turn(frames[0].positions, frames[-1].positions)
+        turn = side_on or _view_frame(frames[0].positions)
+        shift = _LAB_BOX / 2 if side_on is not None else 0.0
+        shown = [np.round(turn(frame.positions) + shift, 4).tolist() for frame in frames]
         shown += [shown[-1]] * (longest - len(shown))  # a shorter path rests on its last image
         items.append(
             {
                 "name": name,
                 "atom_count": len(frames[0]),
                 "symbols": frames[0].get_chemical_symbols(),
-                "cell": None,
+                # a side-on path: a cell keeps the player on the lab frame, the path in its middle; no edges are drawn
+                "cell": (np.eye(3) * _LAB_BOX).tolist() if side_on is not None else None,
                 "cell_edges": [],
                 "frames": shown,
-                "atom_forces": [[0.0] * len(frames[0]) for _ in shown],  # element colours
-                "fmax": [1.0e9] * len(shown),  # no image is marked as finished
             }
         )
-    # The course player counts relaxation steps; here every frame is one image of a path.
-    relabel = (
-        "(function(){var s=document.querySelector('.av-step');if(!s)return;"
-        f"var fix=function(){{var t=s.textContent.replace(/^Step/,{_json_for_script(LABELS['paths']['image'])});"
-        "if(t!==s.textContent)s.textContent=t;};"
-        "new MutationObserver(fix).observe(s,{childList:true,characterData:true,subtree:true});fix();})();"
-    )
+    # No forces: element colours, no force readout. The counter reads "Image 1 / 8"; one turn per
+    # path from all its images; bonds form and break smoothly; the framing covers every image.
+    options = {
+        "height": 200,
+        "frame_interval_ms": 400,
+        "step_word": LABELS["paths"]["image"],
+        "orient": "all",
+        "dynamic_bonds": True,
+        "fit_all_frames": True,
+        "theme": "light",
+    }
     mount = (
         "AlchemiViewer.mountPlayer(document.getElementById('root'),"
-        f"{_json_for_script(items)},{{height:200,frame_interval_ms:400,theme:\"light\"}});" + relabel
+        f"{_json_for_script(items)},{_json_for_script(options)});"
     )
     return _iframe("", mount, title=LABELS["paths"]["title"], height=330)
-
-
-def show_paths(paths, reaction_names) -> None:
-    """Show one row per path (images, atoms) and the images of each path in a 3D player."""
-
-    headers, rows = paths_rows(paths, reaction_names)
-    _display_html(_html_table(headers, rows))
-    _display_html(paths_player_markup(paths, reaction_names))
 
 
 # ---------------------------------------------------------------------------
@@ -469,14 +543,6 @@ def build_neb_log_figure(neb_log, reaction_names):
     return figure
 
 
-def show_neb_log(neb_log, reaction_names) -> None:
-    """Plot each path's force against the step and list where each path stopped."""
-
-    _show(build_neb_log_figure(neb_log, reaction_names), LABELS["neb_log"]["alt"])
-    headers, rows = neb_log_rows(neb_log, reaction_names)
-    _display_html(_html_table(headers, rows))
-
-
 # ---------------------------------------------------------------------------
 # Energy profiles
 # ---------------------------------------------------------------------------
@@ -555,26 +621,6 @@ def profile_rows(relaxed_paths, path_energy, reaction_names, barriers, converged
         for d in profile_data(relaxed_paths, path_energy, reaction_names, barriers, converged)
     ]
     return [words["path"], words["barrier_column"], words["converged_column"], words["note_column"]], rows
-
-
-def plot_energy_profiles(relaxed_paths, path_energy, reaction_names, barriers, converged) -> None:
-    """Plot the energy along every path, relative to its first image, in kcal/mol, and list the barriers.
-
-    ``relaxed_paths`` is the Batch the NEB returned; ``path_energy`` holds one
-    energy per image in eV, in the order of the batch; ``barriers`` one forward
-    barrier per path in eV; ``converged`` one true or false per path. Tensors,
-    arrays and lists are taken. The plot converts to kcal/mol. Each
-    panel title gives the barrier and whether the path converged. The table
-    under the plot has one row per path: its barrier and a converged yes or
-    no; a path that is not converged is marked "unexpected".
-    """
-
-    _show(
-        build_energy_profiles_figure(relaxed_paths, path_energy, reaction_names, barriers, converged),
-        LABELS["profiles"]["alt"],
-    )
-    headers, rows = profile_rows(relaxed_paths, path_energy, reaction_names, barriers, converged)
-    _display_html(_html_table(headers, rows))
 
 
 # ---------------------------------------------------------------------------
@@ -733,6 +779,38 @@ def saddle_header(column, frame=None, verdict=None, image=None) -> str:
     return f"{label} [{unit}]" if unit else label
 
 
+def _energy_column(frame, verdict=None, image=None):
+    """The learner's energy column and its factor to kcal/mol, or ``(None, None)``.
+
+    The column ``saddle_header`` would call "Energy": a number column named
+    ``energy`` or ``e``, with a unit at its end or none. eV (or no unit, the
+    model's unit) converts with 23.0605 kcal/mol per eV; kcal/mol stays.
+    """
+
+    for column in frame.columns:
+        if column in (verdict, image) or _is_count(frame, column) or frame[column].dtype.kind not in "fiu":
+            continue
+        label, unit = str(column).strip(), None
+        for pattern, name in _UNITS:
+            found = re.search(rf"[\s_(\[]({pattern})[)\]]?$", label, flags=re.IGNORECASE)
+            if found:
+                unit, label = name, label[: found.start()].rstrip()
+                break
+        if label.lower().replace(" ", "_") in ("energy", "e"):
+            if unit in (None, "eV"):
+                return column, KCAL_PER_EV
+            if unit == "kcal/mol":
+                return column, 1.0
+    return None, None
+
+
+def _relative_cell(value: float) -> str:
+    """A relative energy in kcal/mol with two decimals, no "-0.00"."""
+
+    text = LABELS["saddle"]["relative_number"].format(value=float(value))
+    return text[1:] if text.startswith("-") and float(text) == 0.0 else text
+
+
 def _saddle_cell(value) -> str:
     """One cell of the table as text: one format for every number that is not a whole number, no "-0.0000"."""
 
@@ -762,7 +840,9 @@ def saddle_table_html(saddle_table) -> str:
 
     A line above the table says so when the table has no path or no image
     column. A line under it marks a path as "unexpected" when the table
-    holds no yes, or more than one, for that path.
+    holds no yes, or more than one, for that path. The energy column, in eV
+    in the learner's table, is shown relative to image 0 of its path (the
+    reactant end) in kcal/mol; the learner's table itself is not changed.
     """
 
     frame = saddle_frame(saddle_table)
@@ -777,7 +857,12 @@ def saddle_table_html(saddle_table) -> str:
     # the verdict first, so it stays in view on a narrow screen; then the image number and the numbers
     first = [c for c in (verdict, image) if c is not None]
     others = first + [c for c in frame.columns if c not in (column, *first)]
-    head = "".join(f"<th style='text-align:left'>{escape(saddle_header(c, frame, verdict, image))}</th>" for c in others)
+    energy, factor = _energy_column(frame, verdict, image)
+    head = "".join(
+        f"<th style='text-align:left'>"
+        f"{escape(words['relative_energy'] if c == energy else saddle_header(c, frame, verdict, image))}</th>"
+        for c in others
+    )
     body, notes = [], [] if image is not None else [line(words["no_image"])]
     for value in dict.fromkeys(frame[column].tolist()):  # paths in the order of the table
         block = frame[frame[column] == value]
@@ -787,10 +872,16 @@ def saddle_table_html(saddle_table) -> str:
             f"<tr><th colspan='{len(others)}' style='text-align:left;border-top:1px solid #B8B8B8'>"
             f"{escape(str(value))}</th></tr>"
         )
+        reference = float(block[energy].iloc[0]) if energy is not None else 0.0  # image 0, the first row once sorted
         for row in block[others].itertuples(index=False):
-            body.append(
-                "<tr>" + "".join(f"<td style='text-align:left'>{escape(_saddle_cell(v))}</td>" for v in row) + "</tr>"
-            )
+            cells = [
+                _relative_cell((float(v) - reference) * factor) if c == energy else _saddle_cell(v)
+                for c, v in zip(others, row)
+            ]
+            # the row marked yes stands out (educator, 29 Nov): a light green background and bold text
+            yes = verdict is not None and (_answers([dict(zip(others, row))[verdict]]) or [False])[0]
+            opening = "<tr style='background:rgba(118,185,0,0.12);font-weight:bold'>" if yes else "<tr>"
+            body.append(opening + "".join(f"<td style='text-align:left'>{escape(t)}</td>" for t in cells) + "</tr>")
         if found is not None:
             count = sum(_answers(block[found[0]].tolist()) or [])
             if count == 0:
@@ -801,14 +892,106 @@ def saddle_table_html(saddle_table) -> str:
     return table + "".join(notes)
 
 
-def show_saddle_table(saddle_table) -> None:
-    """Show the learner's table grouped by path, the images of each path in order.
+# ---------------------------------------------------------------------------
+# A barrier in a material: one periodic path (section 4). Cell-aware; the molecular views above are unchanged.
+# ---------------------------------------------------------------------------
 
-    ``saddle_table`` is a pandas DataFrame or a list of rows, one row per
-    image of ``relaxed_paths``, with: a column that names the path (the names
-    in ``reaction_names``; call it ``path``), a column with the image number
-    counted from 0 within each path (``image``), a column of yes or no
-    (``saddle``), and the numbers behind the answer.
+
+def _first_cell(batch) -> tuple[np.ndarray, np.ndarray]:
+    """The cell (3, 3) in Å and the pbc flags (3,) of the first image; the cell is the same on every image."""
+
+    cell = _array(batch.cell).reshape(-1, 3, 3)[0].astype(float)
+    pbc = _array(batch.pbc).reshape(-1, 3)[0].astype(bool)
+    return cell, pbc
+
+
+def minimum_image_steps(positions: list[np.ndarray], cell: np.ndarray, pbc: np.ndarray) -> np.ndarray:
+    """Length of each link between consecutive images, in Å, with minimum-image displacements.
+
+    Images between the ends can lie outside the cell, and an end can sit on
+    the other side of a cell face; a plain difference then jumps by a lattice
+    vector. Each displacement is taken to the nearest periodic copy along the
+    periodic directions (exact for the orthogonal cells used here).
     """
 
-    _display_html(saddle_table_html(saddle_table))
+    inverse = np.linalg.inv(cell)
+    steps = []
+    for first, second in zip(positions[:-1], positions[1:]):
+        fractional = (second - first) @ inverse
+        fractional[:, pbc] -= np.round(fractional[:, pbc])
+        steps.append(float(np.linalg.norm(fractional @ cell)))
+    return np.asarray(steps)
+
+
+def hop_profile_data(hop_path) -> dict[str, Any]:
+    """Energy of every image relative to the first, in eV, against the minimum-image path length in Å.
+
+    ``hop_path`` is the one-path ``Batch`` the NEB returned; it carries the
+    energy of each image from the run (eV).
+    """
+
+    frames = path_images(hop_path)
+    if len(frames) != 1:
+        raise ValueError(f"hop_path holds {len(frames)} paths; it should hold the one path of the hop")
+    images = frames[0]
+    cell, pbc = _first_cell(hop_path)
+    energy = _flat(hop_path["energy"] if hasattr(hop_path, "__getitem__") else hop_path.energy).astype(float)
+    if energy.size != len(images):
+        raise ValueError(f"hop_path carries {energy.size} energies for {len(images)} images")
+    relative = energy - energy[0]
+    along = np.concatenate([[0.0], np.cumsum(minimum_image_steps([a.positions for a in images], cell, pbc))])
+    top = 1 + int(np.argmax(relative[1:-1])) if len(images) > 2 else int(np.argmax(relative))
+    return {"length": along, "energy": relative, "top": top}
+
+
+@_in_course_style
+def build_vacancy_hop_figure(hop_path, hop_barrier):
+    """The energy along the hop, relative to the first image, in eV, against the minimum-image path length."""
+
+    data = hop_profile_data(hop_path)
+    words = LABELS["hop"]
+    figure, axes = _panels(1, height=3.2)
+    axis = axes[0]
+    axis.plot(data["length"], data["energy"], "-o", color=GREY, linewidth=1.4, markersize=4)
+    axis.plot([data["length"][data["top"]]], [data["energy"][data["top"]]], "o", color=GREEN, markersize=7, zorder=3)
+    axis.set_title(words["title"].format(barrier=float(_flat(hop_barrier)[0])))
+    axis.set_xlabel(words["xlabel"])
+    axis.set_ylabel(words["ylabel"])
+    return figure
+
+
+def vacancy_hop_player_markup(hop_path) -> str:
+    """The iframe that plays through the images of the hop inside its cell (periodic, lab frame)."""
+
+    from .viewers import _json_for_script
+
+    images = path_images(hop_path)[0]
+    cell, pbc = _first_cell(hop_path)
+    edges = []
+    for axis in range(3):
+        other = [k for k in range(3) if k != axis]
+        for first in (0, 1):
+            for second in (0, 1):
+                start = first * cell[other[0]] + second * cell[other[1]]
+                edges.append({"start": np.round(start, 4).tolist(), "end": np.round(start + cell[axis], 4).tolist()})
+    item = {
+        "name": LABELS["hop"]["name"],
+        "atom_count": len(images[0]),
+        "symbols": images[0].get_chemical_symbols(),
+        "cell": np.round(cell, 4).tolist(),
+        "cell_edges": edges if pbc.any() else [],
+        "periodic": bool(pbc.any()),
+        "frames": [np.round(a.positions, 4).tolist() for a in images],
+    }
+    options = {
+        "height": 260,
+        "frame_interval_ms": 400,
+        "step_word": LABELS["paths"]["image"],
+        "fit_all_frames": True,
+        "theme": "light",
+    }
+    mount = (
+        "AlchemiViewer.mountPlayer(document.getElementById('root'),"
+        f"{_json_for_script([item])},{_json_for_script(options)});"
+    )
+    return _iframe("", mount, title=LABELS["hop"]["player_title"], height=390)

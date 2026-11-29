@@ -15,10 +15,6 @@ from __future__ import annotations
 # The sample file ``solutions/agent-02/build_routes.py`` repeats the size, the warm-up and the
 # repeats as plain numbers (a learner's file cannot import this module); a test keeps them equal.
 # ---------------------------------------------------------------------------
-# True: build_routes takes the place of "Try it: a batch of your choice" (the own_batch step), and the
-# numbered steps 1 to 6 end with zarr_roundtrip. False: own_batch is numbered too, as step 7.
-# The check of own_batch runs by name either way.
-PROVISIONAL_BUILD_ROUTES_REPLACES_OWN_BATCH = True
 # The timing batch: 1,000 structures, one warm-up build, the best of five timed builds.
 PROVISIONAL_N_STRUCTURES = 1000
 PROVISIONAL_WARMUPS = 1
@@ -33,20 +29,36 @@ PROVISIONAL_TENSOR_FIELDS_WORDS = "positions and atomic numbers only"
 PROVISIONAL_UNEXPECTED_ORDER_PASSES = True
 
 # ---------------------------------------------------------------------------
-# show_session()
+# show_session(): the agent guide (notebooks/AGENT-GUIDE.md), then these three lines for the lesson
 # ---------------------------------------------------------------------------
 SESSION = (
-    "Give these to your agent when you start the session:\n"
-    "  notebook    notebooks/alchemi-agent-02-data-and-batching.ipynb\n"
-    "  helpers     from helpers import agent02 as helpers\n"
-    "  work in     notebooks/agent02_work/\n"
-    "  check with  python -m helpers.agent02 check <step>\n"
-    "  each file   runs in a notebook cell (%load), after the earlier files\n"
-    "  always      run the check from notebooks/ after you write a file, and fix\n              what it reports; <step> is the file name without .py"
+    "notebook    notebooks/alchemi-agent-02-data-and-batching.ipynb\n"
+    "helpers     from helpers import agent02 as helpers\n"
+    "work in     notebooks/agent02_work/"
 )
 
 # ---------------------------------------------------------------------------
-# show_fields(data): the field table
+# The loaders: one line each time a loader is called, "<name>: <what>, <count and sizes>, <source>"
+# ---------------------------------------------------------------------------
+SOURCE_RDKIT = "built with RDKit from its SMILES string"
+LOAD_MOLECULE_LINE = "load_molecule: {name}, {atoms} atoms, " + SOURCE_RDKIT
+LOAD_PHENACETIN_LINE = "load_phenacetin: phenacetin, {atoms} atoms, " + SOURCE_RDKIT
+LOAD_RATTLED_LINE = (
+    "load_rattled_molecules: {structures:,} structures, the five lesson molecules in turn, {smallest} to {largest} atoms each, "
+    "{atoms:,} atoms in all, built with RDKit; every copy rattled by 0.02 Å"
+)
+
+# ---------------------------------------------------------------------------
+# The plain line each show helper prints under its figure or table: the quantities the analysis task asks for
+# ---------------------------------------------------------------------------
+FIELDS_LINE = "{atoms} atoms; one value per atom: {per_atom}; one for the whole molecule: {per_structure}; device {device}"
+BATCH_ROWS_LINE = "{structures} structures, {rows} atom rows; atoms per molecule in batch order: {counts}; device {device}"
+BUILD_ROUTES_LINE = "{times}; order: {order}"
+RESULTS_LINE = "energy {energy_shape}, forces {forces_shape}; energy [eV] and largest force [eV/Å] per molecule: {rows}"
+STORE_LINE = "{structures} structures, {atoms} atoms; fields: {fields}; {verdict}"
+
+# ---------------------------------------------------------------------------
+# visualize_fields(data): the field table
 # ---------------------------------------------------------------------------
 FIELD_HEADERS = ["Field", "Shape", "Unit", "Belongs to", "First values", "Device"]
 LEVEL_NAMES = {"node": "atoms", "edge": "pairs", "system": "structure"}
@@ -67,12 +79,12 @@ UNITS = {
 UNIT_DIMENSIONLESS = "1"  # counts and labels: atomic_numbers, atom_categories
 
 # ---------------------------------------------------------------------------
-# show_results(batch, energy, forces)
+# visualize_energy_and_forces(batch, energy, forces)
 # ---------------------------------------------------------------------------
 RESULTS_HEADERS = ["Index", "Molecule", "Atoms", "Energy [eV]", "Largest force [eV/Å]"]
 
 # ---------------------------------------------------------------------------
-# show_store(...)
+# visualize_store(...)
 # ---------------------------------------------------------------------------
 STORE_COUNT = "{structures} structures, {atoms} atoms"
 STORE_HEADERS = ["Field", "Belongs to", "Shape", "Unit", "Type"]
@@ -81,7 +93,7 @@ STORE_EQUAL = "read back equals saved"
 STORE_DIFFERS = "read back differs from saved"
 
 # ---------------------------------------------------------------------------
-# show_build_routes(build_table): the build-routes result and its explanation
+# visualize_build_routes(build_table): the build-routes result and its explanation
 # ---------------------------------------------------------------------------
 # The three rows of the table: route -> (its name, what it tells you).
 BUILD_ROUTE_TEXT = {
@@ -134,13 +146,12 @@ CHECK_LINES = {
     "my_batch_type": "{step}: my_batch is {type}; it should be a Batch",
     "my_batch_size": "{step}: my_batch has {g} structures; the five molecules plus yours give {expected}",
     "my_batch_order": "{step}: my_batch has atom counts {got}; removing your molecule should leave the five of molecule_data in their order",
-    # model_call and own_batch
-    "own_batch_type": "{step}: own_batch is {type}; it should be a Batch",
+    # model_call
     "not_tensor": "{step}: {name} is {type}; it should be a tensor",
     "tensor_shape": "{step}: {name} has shape {got}; {why} gives {expected}",
     "not_finite": "{step}: {name} has values that are not finite",
     "forces_sum": "{step}: the forces of one molecule sum to {worst:.3g} eV/Å instead of 0; forces and atoms may be out of order",
-    # zarr_roundtrip and own_batch
+    # zarr_roundtrip
     "store_path_missing": "{step}: {name} {path} does not exist",
     "store_too_small": "{step}: the store holds {n} structures; {name} has {m}",
     "loaded_type": "{step}: loaded_batch is {type}; it should be a Batch",
@@ -148,7 +159,6 @@ CHECK_LINES = {
     "loaded_no_field": "{step}: loaded_batch has no {name}; save it with the batch",
     "saved_no_field": "{step}: batch has no {name} to compare with; attach it before saving",
     "loaded_differs": "{step}: loaded_batch {name} differs from batch",
-    "store_count_own": "{step}: the store holds {n} structures; own_batch has {m}",
     # build_routes
     "table_type": "{step}: build_table is {type}; it should be a table (a pandas DataFrame or a list of rows)",
     "table_rows": "{step}: build_table has {n} rows; one row for each of the three routes gives at least 3",

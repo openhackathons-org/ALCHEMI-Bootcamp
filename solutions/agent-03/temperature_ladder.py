@@ -12,7 +12,7 @@ SEED = 0
 
 # --- one crystal, copied once for each temperature, all copies in one batch ----
 # The course default: copper, 64 atoms, every atom on its lattice site, so it needs no relaxation.
-crystal = helpers.load_ladder_crystal()
+crystal = helpers.load_copper_crystal()
 batch = Batch.from_data_list([AtomicData.from_atoms(crystal) for _ in range(n_temperatures)]).to(device)
 atoms_per_copy = batch.num_nodes_per_graph.to(batch.positions.dtype)
 
@@ -63,6 +63,6 @@ for hook in mace_model.make_neighbor_hooks():
 with nvt:
     batch = nvt.run(batch)
 
-time_fs = torch.tensor([0.0] + record.times)                       # (n_saved,) fs
+ladder_time_fs = torch.tensor([0.0] + record.times)                # (n_saved,) fs
 replica_energy = torch.stack([start_energy] + record.values)       # (n_saved, n_temperatures) eV per atom
 replica_temperature = replica_temperature.cpu()                    # (n_temperatures,) K

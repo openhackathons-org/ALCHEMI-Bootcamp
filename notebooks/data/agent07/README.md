@@ -4,7 +4,7 @@ The default of both "Try it" pieces of Agent 07 is the study the setup cell
 prepares: the neutral molecular complexes of the NCIA250 set with 10 atoms
 and more (149 of the 205, `MIN_ATOMS` in `helpers/agent07.py`) at their
 published equilibrium geometries, `batch_multiplier` trajectories of each.
-`helpers.agent07.prepare_study(device, batch_multiplier=26)` returns them as
+`helpers.agent07.prepare_ncia_trajectories(device, batch_multiplier=26)` returns them as
 `trajectories` (3,874 trajectories, 59,202 atoms, 10 to 33 atoms each, each
 complex 26 times with its own velocity draw) with the composed model. The
 counts follow from `study_complexes.csv` and were confirmed by a run with

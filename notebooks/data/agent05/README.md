@@ -1,8 +1,10 @@
 # Data of agentic notebook 05, "Guest model"
 
-Two defaults for the "Try it" pieces. Both load in one call from `helpers/agent05.py`.
+Two defaults for the "Try it" pieces. Both load in one call from `helpers/agent05.py`; each
+loader returns structures, prints what it holds, and the agent builds the batch.
+`validated-results.md` holds the results of the default run.
 
-## `molecules.extxyz`: `helpers.load_molecules()`
+## `molecules.extxyz`: `helpers.load_small_molecules()`
 
 - What: five small molecules, one extxyz frame each, 81 atoms in total: ethanol (9 atoms),
   acetate (7 atoms, total charge -1), aspirin (21), paracetamol (20), caffeine (24). The frame
@@ -18,6 +20,11 @@ Two defaults for the "Try it" pieces. Both load in one call from `helpers/agent0
 - Geometry: a force-field geometry, not an AceFF minimum; the Try it relaxes it.
 
 ## `pair_scans_composed.npz`: `helpers.load_pair_scans()`
+
+`helpers.load_pair_scans()` returns `(scan_structures, scan_labels, composed_energy)`: the 90
+structures as ASE `Atoms` in file order, each with its total charge in `info["charge"]`; the
+30 scan points; and the energies below, in the same order.
+
 
 - What: the energies, in eV, of the composed model (AIMNet2 + Coulomb + D3) on the 90
   structures of the pair scans, array `composed_energy` of shape (90, 1), in the file order
