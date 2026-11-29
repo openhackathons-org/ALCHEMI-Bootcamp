@@ -4,6 +4,8 @@
 
 # NVIDIA ALCHEMI Toolkit tutorials
 
+[**Launch the ALCHEMI tutorials on NVIDIA Brev**](https://bit.ly/learn-alchemi)
+
 Build GPU-accelerated atomistic simulation workflows with NVIDIA ALCHEMI
 Toolkit. The tutorials come in two tracks:
 

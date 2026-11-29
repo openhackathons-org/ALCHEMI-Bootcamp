@@ -623,4 +623,3 @@ def test_data_and_settings_hints_follow_the_setup_cell_and_match_the_run_setting
     rows = [line for line in lines if line.startswith("| `")]  # the table sits in a Hint box
     values = {row.split("|")[1].strip().strip("`"): int(row.split("|")[2]) for row in rows}
     assert values == dict(zip(helpers.BUDGET_NAMES, helpers.RUN_SETTINGS))
-

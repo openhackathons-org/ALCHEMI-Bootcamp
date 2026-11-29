@@ -140,4 +140,3 @@ def test_toolkit_electrostatics_classes_count_as_electrostatics():
         pass
 
     assert check._has_electrostatics(_Grouped(_Group(True, _AIMNet2Wrapper(), EwaldModelWrapper())))
-

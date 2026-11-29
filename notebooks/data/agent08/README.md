@@ -79,4 +79,3 @@ agent08.save_copper_vacancy_hop(model)   # scans the lattice constant, relaxes b
 ```
 
 Built on 2026-11-29 on the course GPU (RTX PRO 6000 Blackwell), nvalchemi-toolkit 77d3c9e.
-

@@ -8,3 +8,9 @@
 # Preserve generated third-party license texts verbatim. Upstream notices may
 # contain trailing spaces or delimiter lines that resemble conflict markers.
 .licenses/Third_party_attr.txt -diff
+
+# Vendored three.js is kept byte for byte as published.
+shared/three-*/** -whitespace
+
+# Measured data tables keep the line endings they were written with.
+notebooks/data/core00/*.csv -whitespace

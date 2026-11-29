@@ -198,4 +198,3 @@ def visualize_scan_structures(scan_structures: Sequence[Any], scan_labels: Seque
             f'style="display:block;width:100%;max-width:{agent06_views.DISPLAY_PX}px;height:{height}px;border:0;'
             'margin:14px 0 4px;background:transparent;" loading="eager"></iframe>'
         ))
-

@@ -1417,4 +1417,3 @@ def main(argv):
         print(_say("ok", step=step, n=n))
     print(_say("check_took", seconds=time.time() - t0), file=sys.stderr)
     return 1 if problems else 0
-

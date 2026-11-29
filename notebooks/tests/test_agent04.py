@@ -430,4 +430,3 @@ def test_fine_control_example_passes_its_check(tmp_path):
     shutil.copy(SOLUTIONS / "fine_control" / "compose_run__cutoff_12.py", work / "compose_run.py")
     lines = agent04_check.check_step("compose_run", work_dir=work)
     assert lines == [agent04_check.LINES["ok"].format(step="compose_run", n=3)], lines
-
