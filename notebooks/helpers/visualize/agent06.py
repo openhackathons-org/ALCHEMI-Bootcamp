@@ -29,11 +29,8 @@ __all__ = [
 
 
 def _say(line: str) -> None:
-    """Show a line under a result, and print it as plain text for an agent that reads the stream output."""
+    """Print the line under a result as plain text, once, for the learner and for an agent that reads the stream output."""
 
-    from IPython.display import Markdown, display
-
-    display(Markdown(line))
     print(line)
 
 
@@ -118,7 +115,9 @@ def visualize_retired(stop_step, final_status, retire_store) -> None:
     ran to the end, ``final_status``, the status of each complex after the run,
     and ``retire_store``, the three complexes at every saved step. Prints which
     complex was retired and at which step; the line starts with "Unexpected"
-    when the number of retired complexes is not one.
+    when the number of retired complexes is not one. Each panel of the player
+    shows the nearest contact of its complex at the frame on screen; a retired
+    complex also shows its step of retirement and turns grey from then on.
     """
 
     from IPython.display import HTML, display
@@ -126,4 +125,4 @@ def visualize_retired(stop_step, final_status, retire_store) -> None:
     labels = views.LABELS["retired"]
     display(HTML(views._html_table([labels["complex"], labels["step"]], views.retired_rows(stop_step, final_status))))
     _say(views.retired_line(stop_step))
-    views._show_player(retire_store)
+    views._show_player(retire_store, stop_step)

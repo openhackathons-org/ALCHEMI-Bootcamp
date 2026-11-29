@@ -110,7 +110,7 @@ _MOLECULE_CSS = (
     ".m04{border:1px solid var(--av-rule);border-radius:10px;padding:8px}"
     ".m04 .av-head{margin-bottom:2px}.m04-hint{margin:0 2px 8px}"
     ".m04-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin:8px 2px 0}"
-    ".m04-detail{min-height:20px;font-size:13px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}"
+    ".m04-detail{min-height:26px;font-size:17px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}"
     ".m04 .m04-foot .av-btn{width:auto;margin:0;padding:6px 12px}"
 )
 
@@ -622,7 +622,7 @@ def show_relaxation_player_three(
             + viewers._static_pair_svg(
                 frames[0], frames[-1], title=f"{name}: initial and final"
             )
-            + '<div style="padding:8px 2px 0;font-size:.78rem">'
+            + '<div style="padding:8px 2px 0;font-size:1rem">'
             + f"{escape(name)} · {atom_counts[name]} atoms · "
             + f"{escape(force_text)}</div></section>"
         )
@@ -638,12 +638,12 @@ def show_relaxation_player_three(
   <style>#{root_id}{{background:transparent;color:inherit;border:0}}</style>
   <div data-static-fallback style="padding:12px">
     {viewers.runtime_required_notice()}
-    <p style="margin:0 2px 10px;font-size:.82rem;font-weight:650">{batch_status}</p>
+    <p style="margin:0 2px 10px;font-size:1.06rem;font-weight:650">{batch_status}</p>
     <div class="alchemi-grid" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0">{static_cards}</div>
-    <p class="alchemi-muted" style="margin:10px 2px 0;font-size:.82rem">Static initial/final preview. Run this cell in Jupyter to play synchronized frames.</p>
+    <p class="alchemi-muted" style="margin:10px 2px 0;font-size:1.06rem">Static initial/final preview. Run this cell in Jupyter to play synchronized frames.</p>
   </div>
   <div data-interactive>
-    <p style="margin:0 2px 8px;font-size:.82rem;font-weight:650">{batch_status}</p>
+    <p style="margin:0 2px 8px;font-size:1.06rem;font-weight:650">{batch_status}</p>
     {player_iframe}
   </div>
 </div>

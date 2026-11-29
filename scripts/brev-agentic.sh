@@ -26,7 +26,7 @@ python_version="$(<"${course_root}/.python-version")"
 
 : > "${status_file}"
 record() { printf '%s=%s\n' "$1" "$2" | tee -a "${status_file}"; }
-pin() { python3 -c 'import sys, tomllib; d = tomllib.load(open(sys.argv[1], "rb")); print(d["agents"][sys.argv[2]])' \
+pin() { "${UV_PROJECT_ENVIRONMENT}/bin/python" -c 'import sys, tomllib; d = tomllib.load(open(sys.argv[1], "rb")); print(d["agents"][sys.argv[2]])' \
     "${course_root}/environment/runtime-pins.toml" "$1"; }
 
 # shellcheck source=scripts/runtime-env.sh
@@ -72,11 +72,16 @@ install_checked() {  # name url sha256 [tar member]
 }
 claude_version="$(pin claude_version)"
 codex_version="$(pin codex_version)"
+case "$(uname -m)" in
+    aarch64|arm64) claude_platform=linux-arm64; codex_target=aarch64-unknown-linux-musl; pin_suffix=_arm64 ;;
+    *) claude_platform=linux-x64; codex_target=x86_64-unknown-linux-musl; pin_suffix= ;;
+esac
 install_checked claude \
-    "https://downloads.claude.ai/claude-code-releases/${claude_version}/linux-x64/claude" "$(pin claude_sha256)"
+    "https://downloads.claude.ai/claude-code-releases/${claude_version}/${claude_platform}/claude" \
+    "$(pin "claude_sha256${pin_suffix}")"
 install_checked codex \
-    "https://github.com/openai/codex/releases/download/rust-v${codex_version}/codex-x86_64-unknown-linux-musl.tar.gz" \
-    "$(pin codex_sha256)" codex-x86_64-unknown-linux-musl
+    "https://github.com/openai/codex/releases/download/rust-v${codex_version}/codex-${codex_target}.tar.gz" \
+    "$(pin "codex_sha256${pin_suffix}")" "codex-${codex_target}"
 
 # Agents keep the version installed here.
 agents_env="${runtime_root}/agents.env"
@@ -91,6 +96,15 @@ fi
 # shellcheck disable=SC1090
 source "${agents_env}"
 
+# Codex runs the agent's shell commands inside bubblewrap; the Brev image does not ship it.
+if command -v bwrap >/dev/null 2>&1 \
+    || sudo -n apt-get install -y -q bubblewrap >/dev/null 2>&1 \
+    || { sudo -n apt-get update -q >/dev/null 2>&1 && sudo -n apt-get install -y -q bubblewrap >/dev/null 2>&1; }; then
+    bwrap --ro-bind / / --dev /dev --proc /proc true && record bubblewrap ok || record bubblewrap not_working
+else
+    record bubblewrap install_failed
+fi
+
 # 4. MCP server registered in both agents (user scope; the server listens on localhost only).
 mcp_url="http://localhost:${mcp_port}/mcp"
 if [[ -x "${bin_dir}/claude" ]]; then
@@ -101,6 +115,24 @@ fi
 if [[ -x "${bin_dir}/codex" ]]; then
     codex mcp remove jupyter >/dev/null 2>&1 || true
     codex mcp add jupyter --url "${mcp_url}" >/dev/null && record codex_mcp "${mcp_url}" || record codex_mcp failed
+    # Codex's default sandbox hides the GPU and the course caches; the instance is one learner's own VM.
+    codex_config="${HOME}/.codex/config.toml"
+    if grep -q '^sandbox_mode' "${codex_config}" 2>/dev/null \
+        || { printf 'sandbox_mode = "danger-full-access"\n\n' | cat - "${codex_config}" > "${codex_config}.new" \
+             && mv "${codex_config}.new" "${codex_config}"; }; then
+        codex mcp list >/dev/null 2>&1 && record codex_sandbox full_access || record codex_sandbox config_unreadable
+    else
+        record codex_sandbox failed
+    fi
+    # Profile for NVIDIA's hosted models: the learner exports NVIDIA_API_KEY and runs `codex --profile nvidia`.
+    nvidia_profile="${course_root}/deployment/nvidia-models/nvidia.config.toml"
+    if [[ -f "${nvidia_profile}" ]]; then
+        mkdir -p "${HOME}/.codex" && cp "${nvidia_profile}" "${HOME}/.codex/nvidia.config.toml" \
+            && codex --profile nvidia --version >/dev/null 2>&1 \
+            && record codex_nvidia_profile ok || record codex_nvidia_profile failed
+    else
+        record codex_nvidia_profile missing
+    fi
 fi
 
 # 5. Skills: the official nvalchemi-toolkit skill at a pinned commit, and the course skills.

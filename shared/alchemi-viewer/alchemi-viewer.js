@@ -108,6 +108,7 @@
 
   const tmpM = new THREE.Matrix4(), tmpA = new THREE.Vector3(), tmpB = new THREE.Vector3(), tmpMid = new THREE.Vector3();
   const tmpDir = new THREE.Vector3(), tmpQ = new THREE.Quaternion(), tmpS = new THREE.Vector3(), tmpP = new THREE.Vector3();
+  const CONTACT_DASHES = 6;   // rods in the dashed contact line
   const UP = new THREE.Vector3(0, 1, 0), tmpC = new THREE.Color();
   const tmpV = new THREE.Vector3(), tmpQ2 = new THREE.Quaternion();
 
@@ -369,6 +370,10 @@
         // Sizes from the last frame (relaxed in the player), so a distorted start does not set them.
         this.size = crystalSizes(sys.symbols, raw[raw.length - 1], sys.cell, this.size, bonded);
       }
+      // Opt-in: one size factor per atom (sys.atom_scale), for example small lattice atoms away from a defect.
+      if (Array.isArray(sys.atom_scale) && sys.atom_scale.length === this.n) {
+        this.size = this.size.map((s, i) => s * (+sys.atom_scale[i] > 0 ? +sys.atom_scale[i] : 1));
+      }
       // Pivot first: instance and line positions are stored relative to it, and each part carries the turn.
       this.fit();
       const c = this.pivotC;
@@ -389,6 +394,14 @@
         g.setAttribute("position", new THREE.Float32BufferAttribute(this.cellEdges.flat(2).map((v, i) => v - [c.x, c.y, c.z][i % 3]), 3));
         const lines = new THREE.LineSegments(g, MAT.cell[name]); scene.add(lines); this.parts.push(lines);
       }
+      // Opt-in: a dashed line between one atom pair per stored frame (sys.contact_pairs = [[i, j], ...]),
+      // drawn as short rods so it has a visible width; used for the closest contact in the scan player.
+      if (Array.isArray(sys.contact_pairs) && sys.contact_pairs.length) try {
+        this.contactPairs = sys.contact_pairs;
+        this.contact = new THREE.InstancedMesh(GEO.stick, new THREE.MeshPhongMaterial({ color: 0x000000, emissive: 0x2E6F9E, shininess: 0 })   /* flat blue: the vendored three build has no MeshBasicMaterial */, CONTACT_DASHES);
+        this.contact.frustumCulled = false; this.contact.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        scene.add(this.contact); this.parts.push(this.contact);
+      } catch (e) { this.contact = null; }   // the line is an extra: a failure here must never blank the structure
       this.parts.forEach(m => m.position.copy(c));
       if (this.shadows) {
         for (const m of [this.atoms, this.sticks]) if (m) { m.castShadow = m.receiveShadow = true; }
@@ -616,6 +629,20 @@
         this.sticks.instanceMatrix.needsUpdate = true;
         this.sticks.instanceColor.needsUpdate = true;
       }
+      if (this.contact) try {
+        // the pair of the nearest stored frame, drawn between the two atoms' surfaces at their current positions
+        const pair = this.contactPairs[Math.min(Math.round(u), this.contactPairs.length - 1)], i = pair[0], j = pair[1];
+        tmpA.set(pos[i][0], pos[i][1], pos[i][2]); tmpB.set(pos[j][0], pos[j][1], pos[j][2]);
+        tmpDir.subVectors(tmpB, tmpA); const full = tmpDir.length(); tmpDir.normalize();
+        const from = Math.min(this.size[i], full / 2), to = Math.max(full - this.size[j], full / 2), span = to - from;
+        const dash = span / (2 * CONTACT_DASHES - 1);
+        tmpQ.setFromUnitVectors(UP, tmpDir); tmpS.set(0.035, dash, 0.035);
+        for (let k = 0; k < CONTACT_DASHES; k++) {
+          tmpP.copy(tmpA).addScaledVector(tmpDir, from + dash * (2 * k + 0.5));
+          tmpM.compose(tmpP, tmpQ, tmpS); this.contact.setMatrixAt(k, tmpM);
+        }
+        this.contact.instanceMatrix.needsUpdate = true;
+      } catch (e) { this.contact.visible = false; this.contact = null; }
       this.dirty = true;
     }
     // One animation step: zoom damping, the glide after a drag, and the slow turn. True while anything moves.
@@ -710,10 +737,10 @@
       ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
     });
     ctx.setLineDash([]);
-    ctx.font = '600 11px "NVIDIA Sans", "Helvetica Neue", Arial, sans-serif'; ctx.textBaseline = "middle";
+    ctx.font = '600 14px "NVIDIA Sans", "Helvetica Neue", Arial, sans-serif'; ctx.textBaseline = "middle";
     (m.labels || []).forEach(L => {
       const pts = L.at.map(at), x = pts.reduce((v, p) => v + p[0], 0) / pts.length + (L.dx || 0), y = pts.reduce((v, p) => v + p[1], 0) / pts.length + (L.dy || 0);
-      const w = ctx.measureText(L.text).width + 10, h = 18;
+      const w = ctx.measureText(L.text).width + 12, h = 22;
       ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x - w / 2, y - h / 2, w, h, 5) : ctx.rect(x - w / 2, y - h / 2, w, h);
       ctx.fillStyle = MARK.bg; ctx.fill(); ctx.lineWidth = 1; ctx.strokeStyle = L.kind === "measure" ? MARK.line : MARK.hiEdge; ctx.stroke();
       ctx.fillStyle = MARK.ink; ctx.textAlign = "center"; ctx.fillText(L.text, x, y + 0.5);

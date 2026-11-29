@@ -27,6 +27,7 @@ from .visualize.agent04 import (
     visualize_conformers,
     visualize_interaction_curves,
     visualize_ncia_accuracy,
+    visualize_scan_structures,
     visualize_single_molecule_check,
 )
 from .common import configure_tutorial as _configure_tutorial
@@ -51,6 +52,7 @@ __all__ = [
     "visualize_conformers",
     "visualize_interaction_curves",
     "visualize_ncia_accuracy",
+    "visualize_scan_structures",
     "visualize_single_molecule_check",
 ]
 

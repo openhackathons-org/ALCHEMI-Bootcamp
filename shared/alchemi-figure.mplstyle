@@ -29,7 +29,7 @@ legend.labelcolor: 4A4A4A
 
 # ---- Course figure standard (draft, 2026-11-25) ----------------------------
 # One width: 920 px in the notebook = 9.2 in at 100 px per inch. Saved at 2x.
-# Text in px at that width (pt = px x 0.72): title 15, every other text 13.
+# Text in px at that width (pt = px x 0.72): title 19, every other text 17.
 figure.figsize: 9.2, 4.0
 figure.dpi: 100
 savefig.dpi: 200
@@ -40,22 +40,22 @@ figure.constrained_layout.use: True
 font.family: sans-serif
 font.sans-serif: Open Sans, DejaVu Sans
 font.monospace: DejaVu Sans Mono
-# 13 px: body text, value labels, line names, legend, category labels
-font.size: 9.36
-# 15 px bold: pane titles
-axes.titlesize: 10.8
+# 17 px: body text, value labels, line names, legend, category labels
+font.size: 12.24
+# 19 px bold: pane titles
+axes.titlesize: 13.68
 axes.titleweight: bold
 axes.titlelocation: left
 axes.titlepad: 8
-# 13 px: axis labels, and tick labels at the same size
-axes.labelsize: 9.36
-xtick.labelsize: 9.36
-ytick.labelsize: 9.36
-# 13 px: legend
-legend.fontsize: 9.36
-legend.title_fontsize: 9.36
-figure.titlesize: 10.8
+# 17 px: axis labels, and tick labels at the same size
+axes.labelsize: 12.24
+xtick.labelsize: 12.24
+ytick.labelsize: 12.24
+# 17 px: legend
+legend.fontsize: 12.24
+legend.title_fontsize: 12.24
+figure.titlesize: 13.68
 figure.titleweight: bold
-# 13 px, regular: supxlabel and supylabel match the axis labels
-figure.labelsize: 9.36
+# 17 px, regular: supxlabel and supylabel match the axis labels
+figure.labelsize: 12.24
 figure.labelweight: normal

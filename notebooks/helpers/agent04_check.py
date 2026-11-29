@@ -263,6 +263,10 @@ def _check_compose_build(ns: dict) -> list[str]:
     return out
 
 
+def _check_add_d3(ns: dict) -> list[str]:
+    return _energy_problems(ns, "d3_energy", 90)
+
+
 def _check_compose_run(ns: dict) -> list[str]:
     out = _energy_problems(ns, "composed_energy", 90) + _energy_problems(ns, "ncia_energy", 615)
     out += _coulomb_problems(ns, "composed_model") + _autograd_problems(ns, "composed_model")
@@ -456,9 +460,15 @@ STEPS: dict[str, Step] = {
         ("aimnet_model", "scan_batch", "scan_labels", "base_energy"),
         (_check_compose_build,),
     ),
+    "add_d3": Step(
+        "add_d3.py",
+        ("compose_build",),
+        ("d3_model", "d3_energy"),
+        (_check_add_d3,),
+    ),
     "compose_run": Step(
         "compose_run.py",
-        ("compose_build",),
+        ("compose_build", "add_d3"),
         ("composed_model", "composed_energy", "ncia_energy"),
         (_check_compose_run,),
     ),

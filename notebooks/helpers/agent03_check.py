@@ -126,7 +126,7 @@ STEPS = {
             ),
             "force_threshold": Name("number", unit="eV/Å"),
             "batch_seconds": Name("number", unit="s", positive=True),
-            "single_seconds": Name("tensor", shape=(2,), unit="s", finite=True, positive=True),
+            "single_seconds": Name("tensor", shape=(20,), unit="s", finite=True, positive=True),
         },
         watch_models=True,
         watch_runs=True,

@@ -8,7 +8,7 @@ What the learner gives the agent first (shown by `helpers.show_session()`): the 
 `notebooks/AGENT-GUIDE.md`, then these three lines, plus one line naming the skill:
 
 ```text
-notebook    notebooks/alchemi-agent-02-data-and-batching.ipynb
+notebook    notebooks/alchemi-agent-02-many-molecules-one-batch.ipynb
 helpers     from helpers import agent02 as helpers
 work in     notebooks/agent02_work/
 use the nvalchemi-toolkit skill

@@ -36,6 +36,7 @@ from .common import configure_tutorial as _configure_tutorial
 __all__ = [
     "configure_tutorial",
     "follows_teacher",
+    "load_run_settings",
     "load_starts",
     "make_student",
     "make_work_dir",
@@ -66,15 +67,15 @@ _SUBSET_VARIABLE = "ALCHEMI_AGENT09_SUBSET"
 
 # The notebook's setup cell, as the step check runs it.
 SETUP_CELL = """\
-# Load the course helpers, the liquid SiC frames and the pretrained model
+# Load the course helpers, the liquid SiC frames, the model and the run settings
 import torch
 from helpers import agent09 as helpers
 helpers.configure_tutorial()             # course display defaults
 work_dir = helpers.make_work_dir()       # notebooks/agent09_work
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-train_path, test_path, base_model = helpers.prepare_finetuning(device)   # DFT frames in two cuts; MACE-MPA-0
-ft_steps, n_replicas, md_steps, train_steps, test_steps = 120, 16, 400, 1500, 800   # optimizer steps; copies, MD steps, training steps, MD steps of the student's run
-starts, test_starts = helpers.load_starts(n_replicas)   # liquid cells for the teacher's MD and for the student's"""
+train_path, test_path, base_model = helpers.prepare_finetuning(device)
+ft_steps, n_replicas, md_steps, train_steps, test_steps = helpers.load_run_settings()
+starts, test_starts = helpers.load_starts(n_replicas)"""
 
 BUDGET_NAMES = ("ft_steps", "n_replicas", "md_steps", "train_steps", "test_steps")
 
@@ -377,6 +378,18 @@ def _refit_reference_energies(frames, device, cache: Path) -> dict[int, float]:
     return refit
 
 
+_PRINT_WIDTH = 100  # loader lines wrap here, at word boundaries, so the notebook does not break words
+
+
+def _print_wrapped(text: str) -> None:
+    """Print one loader line, wrapped at word boundaries; continuation lines are indented by two spaces."""
+
+    import textwrap
+
+    print(textwrap.fill(text, width=_PRINT_WIDTH, subsequent_indent="  ", break_long_words=False,
+                        break_on_hyphens=False))
+
+
 def prepare_finetuning(device):
     """Return ``(train_path, test_path, base_model)``.
 
@@ -410,13 +423,13 @@ def prepare_finetuning(device):
     from nvalchemi.data.datapipes import AtomicDataZarrReader
 
     n_train, n_test = (len(AtomicDataZarrReader(str(path))) for path in (train_path, test_path))
-    print(
+    _print_wrapped(
         f"train_path, test_path: {n_train + n_test} DFT frames of liquid, quenched and amorphous SiC, "
         f"216 atoms each (Si108C108, periodic): {n_train} at five densities for training, {n_test} at a "
         "sixth density (2.7 g/cm³) held out; SiC-TGAP set, Hamedani and Sand 2025 (PBE, CC BY 4.0)"
     )
-    print("note for your agent: each store holds the DFT labels as energy (eV) and forces (eV/Å)")
-    print(
+    _print_wrapped("note for your agent: each store holds the DFT labels as energy (eV) and forces (eV/Å)")
+    _print_wrapped(
         "note for your agent: base_model's energy reference is already moved to that of the training "
         "frames; do not shift energies again"
     )
@@ -439,6 +452,31 @@ def target_temperature(cell, atoms: int = 216) -> tuple[float, float]:
     rho = density_of(cell, atoms)
     nearest = min(TEMPERATURE_BY_DENSITY, key=lambda d: abs(d - rho))
     return nearest, TEMPERATURE_BY_DENSITY[nearest]
+
+
+RUN_SETTINGS = (120, 16, 400, 1500, 800)  # ft_steps, n_replicas, md_steps, train_steps, test_steps
+
+
+def load_run_settings():
+    """Return ``(ft_steps, n_replicas, md_steps, train_steps, test_steps)``: the run settings of the lesson.
+
+    ``ft_steps`` are the optimizer steps of the fine-tune, ``n_replicas`` the
+    copies in the teacher's MD, ``md_steps`` the MD steps of the teacher's MD,
+    ``train_steps`` the training steps of the student and ``test_steps`` the
+    MD steps of the student's run.
+
+    Prints, and the same text here:
+
+    run settings: ft_steps 120 (optimizer steps of the fine-tune), n_replicas 16 (copies in the teacher's MD and in the student's run), md_steps 400 (MD steps of the teacher's MD), train_steps 1500 (training steps of the student), test_steps 800 (MD steps of the student's run)
+    """
+
+    ft_steps, n_replicas, md_steps, train_steps, test_steps = RUN_SETTINGS
+    _print_wrapped(
+        f"run settings: ft_steps {ft_steps} (optimizer steps of the fine-tune), n_replicas {n_replicas} "
+        f"(copies in the teacher's MD and in the student's run), md_steps {md_steps} (MD steps of the teacher's MD), train_steps "
+        f"{train_steps} (training steps of the student), test_steps {test_steps} (MD steps of the student's run)"
+    )
+    return RUN_SETTINGS
 
 
 def load_starts(n_replicas: int):
@@ -475,15 +513,15 @@ def load_starts(n_replicas: int):
     sample = [a for rho in sorted(by_density) for a in by_density[rho][0::2]]
     test = [a for rho in sorted(by_density) for a in by_density[rho][1::2]]
     starts, test_starts = _even(sample, n_replicas), _even(test, n_replicas)
-    print(
+    _print_wrapped(
         f"starts, test_starts: {n_replicas} liquid SiC cells each, 216 atoms, equilibrated DFT frames "
         "from the five training densities; SiC-TGAP set (CC BY 4.0)"
     )
-    print(
+    _print_wrapped(
         'note for your agent: each cell carries its temperature in atoms.info["temperature_K"] '
         '(3000 to 4000 K) and its density in atoms.info["density"]'
     )
-    print(
+    _print_wrapped(
         "note for your agent: test_starts are other frames of the same DFT runs as starts; "
         "neither list holds a frame of the held-out density"
     )

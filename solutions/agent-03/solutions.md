@@ -40,8 +40,8 @@ Notes on the samples:
 
 - `relax_build.py` packs `crystals`, which the notebook loads in the cell
   before the step, and defines `device`; the later files use that `device`.
-  `relax_run.py` times the two single crystals whose atom counts are closest
-  to the batch mean (28 Nov 2026). `md_build.py` and `md_run.py` ran on a GPU on
+  `relax_run.py` times 20 single crystals, every tenth of the batch
+  (29 Nov 2026). `md_build.py` and `md_run.py` ran on a GPU on
   25 Nov 2026 and are unchanged since. `relax_build.py` loads the model with
   cuEquivariance when a CUDA GPU is present (`enable_cueq=device.type == "cuda"`)
   and without it on a CPU. With `enable_cueq=True` it ran on the NVIDIA L40S

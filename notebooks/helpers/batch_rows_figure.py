@@ -88,6 +88,7 @@ def _draw(labels, counts, batch_idx, symbols, total, ink, colours) -> Figure:
     """The drawing itself, inside the course style: every text takes the style's size and colour."""
 
     size = plt.rcParams["font.size"]
+    line = size / (13 * 0.72)  # the vertical offsets below were set for 13 px text; they grow with the text
     label_colour = plt.rcParams["axes.labelcolor"]
     fig, ax = plt.subplots(figsize=(WIDTH_IN, 2.0))
     ax.set_xlim(-0.02 * total, total * 1.02)
@@ -122,11 +123,11 @@ def _draw(labels, counts, batch_idx, symbols, total, ink, colours) -> Figure:
         level = next((k for k in range(len(last_end)) if cx - half > last_end[k] + char_w), len(last_end) - 1)
         last_end[level] = cx + half
         top_level = max(top_level, level)
-        base = 1.08 + 0.54 * level
+        base = 1.08 + 0.54 * line * level
         if level:
             ax.plot([cx, cx], [1.0, base - 0.02], color=ink["rule"], lw=0.8)
         ax.text(cx, base, str(c), ha="center", va="bottom", color=label_colour)
-        ax.text(cx, base + 0.24, _pretty(lab), ha="center", va="bottom", fontweight="bold",
+        ax.text(cx, base + 0.24 * line, _pretty(lab), ha="center", va="bottom", fontweight="bold",
                 color=ink["ink"])
     # boundaries across strip and index band
     for s in starts:
@@ -137,9 +138,9 @@ def _draw(labels, counts, batch_idx, symbols, total, ink, colours) -> Figure:
         ax.text(s, -1.12, str(s), ha="center", va="top", color=label_colour)
     # height follows the label lines actually used, so a short set has no empty band on top;
     # one data unit is the same height in inches for every set
-    bottom, top = -1.40, 1.75 + 0.54 * top_level
+    bottom, top = -1.12 - 0.28 * line, 1.08 + (0.67 + 0.54 * top_level) * line
     ax.set_ylim(bottom, top)
     fig.set_size_inches(WIDTH_IN, (top - bottom) * _INCH_PER_UNIT / _AXES_HEIGHT)
     fig.set_layout_engine("none")   # the course style turns on constrained layout; place the axes by hand
-    ax.set_position([0.10, 1 - _AXES_HEIGHT, 0.88, _AXES_HEIGHT])   # room on the left for the batch_idx label
+    ax.set_position([0.13, 1 - _AXES_HEIGHT, 0.85, _AXES_HEIGHT])   # room on the left for the batch_idx label
     return fig

@@ -141,35 +141,48 @@ def test_result_helpers_live_in_visualize_and_are_re_exported():
     assert callable(parked03.visualize_timestep_scan)
 
 
-def test_every_step_asks_for_the_analysis_between_solution_and_results():
+# The results cell of each step, pre-filled with the helper call(s), in step order.
+RESULT_CALLS = [
+    "helpers.visualize_crystal_forces(crystal_batch, start_max_force)",
+    "helpers.visualize_relaxed_forces(start_max_force, relaxed_max_force, force_threshold)\n"
+    "helpers.visualize_batch_speedup(batch_seconds, single_seconds, len(start_max_force))",
+    "helpers.visualize_start_temperature(start_temperature)",
+    "helpers.visualize_energy_drift(time_fs, crystal_energy, md_batch)",
+    "helpers.visualize_temperature_ladder(ladder_time_fs, replica_temperature, replica_energy)",
+    "helpers.visualize_speed_table(speed_table, setting_roles)",
+]
+ASK = "🔍 Ask your agent to analyze the results."
+ANALYSIS = "*Your agent writes its analysis here. Without MCP, paste it from the chat.*"
+
+
+def test_every_step_runs_solution_results_request_analysis():
     import json
 
     cells = json.loads(NOTEBOOK.read_text())["cells"]
-    ask = "🔍 Ask your agent to analyze the results."
     solutions = [i for i, c in enumerate(cells) if "".join(c["source"]).startswith("# your agent writes this step here")]
-    assert len(solutions) == len(PLANNED_STEPS)
-    for i in solutions:
-        request, results = cells[i + 1], cells[i + 2]
+    assert len(solutions) == len(PLANNED_STEPS) == len(RESULT_CALLS)
+    for i, call in zip(solutions, RESULT_CALLS):
+        results, request, analysis = cells[i + 1], cells[i + 2], cells[i + 3]
+        assert results["cell_type"] == "code" and "".join(results["source"]) == call
+        assert results["outputs"] == [] and results["execution_count"] is None
         assert request["cell_type"] == "markdown" and request["id"] == cells[i]["id"] + "-ask"
-        assert "".join(request["source"]) == ask
-        assert results["cell_type"] == "code" and "".join(results["source"]) == "# Analyze results - placeholder for agentic output"
-    assert sum("".join(c["source"]) == ask for c in cells) == len(PLANNED_STEPS)
+        assert "".join(request["source"]) == ASK
+        assert analysis["cell_type"] == "markdown" and "".join(analysis["source"]) == ANALYSIS
+    assert sum("".join(c["source"]) == ASK for c in cells) == len(PLANNED_STEPS)
 
 
 def test_steps_have_one_results_cell_and_no_show_row_or_done_when():
     import json
 
     cells = json.loads(NOTEBOOK.read_text())["cells"]
-    results = [cells[i + 1] for i, c in enumerate(cells) if c["id"].endswith("-ask")]
-    assert len(results) == len(PLANNED_STEPS)
-    for cell in results:
-        assert cell["cell_type"] == "code" and "".join(cell["source"]) == "# Analyze results - placeholder for agentic output"
+    results = [cells[i - 1] for i, c in enumerate(cells) if c["id"].endswith("-ask")]
+    assert ["".join(c["source"]) for c in results] == RESULT_CALLS
     text = _plan_text()
+    assert "placeholder for agentic output" not in text
     assert "| show" not in text and "Done when" not in text
     assert "Ask your agent to analyse" not in text and "Ask your agent for" not in text
     assert "check with" not in text and "prompt-check" not in text
-    analysis = "*Your agent writes its analysis here. Without MCP, paste it from the chat.*"
-    assert sum("".join(c["source"]) == analysis for c in cells) == len(PLANNED_STEPS)
+    assert sum("".join(c["source"]) == ANALYSIS for c in cells) == len(PLANNED_STEPS)
 
 
 def test_setup_cell_runs_the_planned_lines():
@@ -197,7 +210,7 @@ def test_contract_units_and_shapes():
     names = {n: s for step in agent03_check.STEPS.values() for n, s in step.names.items()}
     assert names["start_max_force"].shape == ("n_structures",)
     assert names["start_max_force"].unit == "eV/Å"
-    assert names["single_seconds"].shape == (2,)
+    assert names["single_seconds"].shape == (20,)
     assert names["crystal_energy"].shape == ("n_saved", "n_structures")
     assert names["crystal_energy"].unit == "eV"
     assert names["time_fs"].increasing and names["time_fs"].unit == "fs"
@@ -339,55 +352,75 @@ FORCE_START = np.array([0.4, 2.0, 9.5, 0.12, 20.0, 1.1, 3.3, 0.9])
 FORCE_RELAXED = np.array([0.049, 0.031, 0.0499, 0.02, 0.045, 0.011, 0.038, 0.04])
 
 
-def test_grid_has_one_box_per_crystal_and_a_force_colorbar():
-    figure = vis03._build_crystal_grid_figure(SimpleNamespace(num_graphs=8), FORCE_START)
-    assert any("Largest force [eV/Å]" == t for t in _texts(figure))
-    mesh = figure.axes[0].collections[0]
-    assert mesh.get_array().count() == 8  # masked cells are not boxes
+def _bar_counts(axis):
+    """Counts of each stairs artist on an axis, in drawing order."""
+
+    from matplotlib.patches import StepPatch
+
+    return [p.get_data().values for p in axis.patches if isinstance(p, StepPatch)]
 
 
-def test_grid_with_200_crystals_uses_rows_of_25():
-    force = np.linspace(0.1, 20, 200)
-    figure = vis03._build_crystal_grid_figure(SimpleNamespace(num_graphs=200), force)
-    assert figure.axes[0].get_xlim() == (0, 25) and figure.axes[0].get_ylim() == (8, 0)
+def test_start_forces_is_one_grey_log_histogram():
+    figure = vis03._build_start_forces_figure(SimpleNamespace(num_graphs=8), FORCE_START)
+    (axis,) = figure.axes
+    assert axis.get_xscale() == "log"
+    assert axis.get_xlabel() == "Largest force at the start [eV/Å]"
+    assert axis.get_ylabel() == "Number of crystals"
+    (counts,) = _bar_counts(axis)
+    assert counts.sum() == 8
+    assert not [ln for ln in axis.lines if ln.get_linestyle() == "--"]  # no threshold line here
+    assert axis.get_legend() is None
 
 
-def test_grid_reddest_box_is_the_largest_force():
-    figure = vis03._build_crystal_grid_figure(SimpleNamespace(num_graphs=8), FORCE_START)
-    mesh = figure.axes[0].collections[0]
-    rgba = mesh.to_rgba(mesh.get_array())
-    red = rgba.reshape(-1, 4)[:, 0] - rgba.reshape(-1, 4)[:, 1]
-    assert int(np.argmax(red)) == int(np.argmax(FORCE_START))
-
-
-def test_grid_rejects_a_mismatch():
+def test_start_forces_rejects_a_mismatch():
     with pytest.raises(ValueError, match="holds 3 crystals"):
-        vis03._build_crystal_grid_figure(SimpleNamespace(num_graphs=3), FORCE_START)
+        vis03._build_start_forces_figure(SimpleNamespace(num_graphs=3), FORCE_START)
 
 
-def test_histogram_left_is_relaxed_and_right_is_the_start():
+def test_force_edges_are_one_shared_log_grid():
+    edges = vis03._force_edges(FORCE_START)
+    steps = np.diff(np.log10(edges))
+    assert steps == pytest.approx(np.full(steps.size, 1 / vis03.FORCE_BINS_PER_DECADE))
+    assert edges[0] <= FORCE_START.min() and edges[-1] >= FORCE_START.max()
+    both = vis03._histogram_data(FORCE_START, FORCE_RELAXED, 0.05)["edges"]
+    assert both[0] <= FORCE_RELAXED.min()
+    assert np.isclose(both[:, None], edges[None, :]).any(axis=0).all()  # the start grid, extended down
+
+
+def test_start_histogram_is_the_same_in_both_steps():
+    one = vis03._build_start_forces_figure(SimpleNamespace(num_graphs=8), FORCE_START)
+    two = vis03._build_force_histograms_figure(FORCE_START, FORCE_RELAXED, 0.05)
+    first = one.axes[0].patches[0]
+    second = two.axes[0].patches[0]
+    shown = {round(float(e), 9): int(c) for e, c in zip(first.get_data().edges, first.get_data().values) if c}
+    again = {round(float(e), 9): int(c) for e, c in zip(second.get_data().edges, second.get_data().values) if c}
+    assert shown == again
+    assert first.get_facecolor() == second.get_facecolor()
+
+
+def test_relaxed_forces_is_one_panel_with_a_legend_outside():
     figure = vis03._build_force_histograms_figure(FORCE_START, FORCE_RELAXED, 0.05)
-    left, right = figure.axes
-    assert "after relaxation" in left.get_xlabel() and "start" in right.get_xlabel()
-    assert left.get_ylabel() == "Number of crystals"
-    data = vis03._histogram_data(FORCE_START, FORCE_RELAXED, 0.05)
-    assert data["relaxed"].sum() == 8 and data["start"].sum() == 8
+    (axis,) = figure.axes
+    assert axis.get_xscale() == "log"
+    assert axis.get_xlabel() == "Largest force [eV/Å]" and axis.get_ylabel() == "Number of crystals"
+    start, relaxed = _bar_counts(axis)
+    assert start.sum() == 8 and relaxed.sum() == 8
+    legend = axis.get_legend()
+    assert [t.get_text() for t in legend.get_texts()] == ["at the start", "after relaxation"]
+    assert legend.get_bbox_to_anchor().transformed(axis.transAxes.inverted()).x0 > 1.0  # outside the axes
 
 
-def test_histogram_threshold_is_a_bin_edge_and_a_dashed_line():
+def test_histogram_threshold_is_a_dashed_line():
     figure = vis03._build_force_histograms_figure(FORCE_START, FORCE_RELAXED, 0.05)
-    data = vis03._histogram_data(FORCE_START, FORCE_RELAXED, 0.05)
-    assert np.isclose(data["edges"], 0.05).any()
-    for axis in figure.axes:
-        lines = [ln for ln in axis.lines if ln.get_linestyle() == "--"]
-        assert len(lines) == 1 and lines[0].get_xdata()[0] == pytest.approx(0.05)
+    lines = [ln for ln in figure.axes[0].lines if ln.get_linestyle() == "--"]
+    assert len(lines) == 1 and lines[0].get_xdata()[0] == pytest.approx(0.05)
     assert "threshold" in _texts(figure)
 
 
 def test_histogram_relaxed_all_below_threshold():
     data = vis03._histogram_data(FORCE_START, FORCE_RELAXED, 0.05)
     assert data["relaxed_above"] == 0
-    edge = int(np.argmin(np.abs(data["edges"] - 0.05)))
+    edge = int(np.argmin(np.abs(data["edges"] - 0.05)))  # 0.0501, the grid edge at the threshold
     assert data["relaxed"][:edge].sum() == 8 and data["relaxed"][edge:].sum() == 0
     assert data["start"][edge:].sum() == 8  # every start value is above the line
 
@@ -403,7 +436,9 @@ def test_histogram_survives_zero_forces_and_tensors():
     figure = vis03._build_force_histograms_figure(
         torch.tensor([0.0, 1.0, 5.0]), torch.tensor([0.0, 0.01, 0.04]), torch.tensor(0.05)
     )
-    assert len(figure.axes) == 2
+    assert len(figure.axes) == 1
+    figure = vis03._build_start_forces_figure(SimpleNamespace(num_graphs=3), torch.tensor([0.0, 1.0, 5.0]))
+    assert len(figure.axes) == 1
 
 
 def test_speedup_projects_the_one_by_one_bar():
@@ -1347,7 +1382,7 @@ def test_ladder_view_is_energy_above_the_first_row_in_mev_per_atom():
     names = _texts(figure)
     assert all(f"{t:g} K" in names for t in temps)
     assert "Time [fs]" in names
-    assert "Potential energy above the relaxed crystal [meV/atom]" in names
+    assert "Potential energy above the\nrelaxed crystal [meV/atom]" in names  # drawn on two lines
     # hotter copies end above cooler ones, and the lines run from blue (cold) to red (hot)
     by_end = sorted(lines, key=lambda ln: ln.get_ydata()[-1])
     reds = [ln.get_color()[0] for ln in by_end]
@@ -1928,3 +1963,14 @@ def test_views_print_the_quantities_the_analysis_asks_for(capsys, shown):
     assert capsys.readouterr().out == (
         "largest change in total energy per atom of each crystal over 2 fs: median 1, largest 1 meV/atom\n"
     )
+
+
+def test_ladder_y_label_is_two_lines_and_fits_the_figure():
+    time, temps, energy = _ladder_inputs()
+    with vis03._course_style():
+        figure = vis03._build_temperature_ladder_figure(time, temps, energy)
+        figure.canvas.draw()
+        label = figure.axes[0].yaxis.label
+        assert label.get_text() == "Potential energy above the\nrelaxed crystal [meV/atom]"
+        box = label.get_window_extent(figure.canvas.get_renderer())
+        assert box.y0 >= figure.bbox.y0 and box.y1 <= figure.bbox.y1 and box.x0 >= figure.bbox.x0

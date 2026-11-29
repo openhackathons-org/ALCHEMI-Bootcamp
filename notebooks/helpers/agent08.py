@@ -40,6 +40,7 @@ __all__ = [
     "largest_forces",
     "load_model",
     "load_copper_vacancy_hop",
+    "load_neb_settings",
     "load_reactions",
     "make_work_dir",
     "save_copper_vacancy_hop",
@@ -66,6 +67,7 @@ AGENT_GUIDE = Path(__file__).resolve().parents[1] / "AGENT-GUIDE.md"  # what an 
 # model.compute_hessian works on it.
 MODEL_NAME = "aimnet2-wb97m-d3_0"
 COULOMB_CUTOFF = 15.0  # Å
+MODEL_LINE = "model: AIMNet2 with its Coulomb term"  # what load_model prints
 # Largest per-atom force norm, in eV/Å, that the loader accepts on the two ends of a path. It is
 # six times below the NEB stop of neb_settings (0.003) and ten times below the saddle tolerance of
 # the step check (0.005), so an end reads as a stationary point in every later test.
@@ -215,6 +217,8 @@ def load_model(device):
     autograd group: AIMNet2 hands its partial charges to the Coulomb
     term (cutoff 15 Å), and the forces come from the summed energy. Energies
     in eV, forces in eV/Å. ``model.compute_hessian`` works on this model.
+
+    Prints one line: ``model: AIMNet2 with its Coulomb term``.
     """
 
     import logging
@@ -246,6 +250,7 @@ def load_model(device):
     coulomb.set_config("active_outputs", {"energy", "forces"})
     model.set_config("active_outputs", {"energy", "forces", "charges"})
     root.setLevel(level)
+    print(MODEL_LINE)
     return model
 
 
@@ -535,6 +540,30 @@ def load_reactions(model, names=None):
     else:
         print(LOADER_LINES[1])
     return reactants, products, names
+
+
+NEB_SETTINGS = dict(num_images=8, fmax=0.003, regular_fmax=0.03, n_steps=600)
+NEB_SETTINGS_LINE = (
+    "neb_settings: num_images 8 (both ends included), fmax 0.003 eV/Å, regular_fmax 0.03 eV/Å, n_steps 600"
+)
+
+
+def load_neb_settings() -> dict:
+    """Return ``neb_settings``, the NEB settings of the lesson, as a dict.
+
+    ``num_images`` is the number of images per path, both ends included;
+    ``fmax`` (eV/Å, largest per-atom force norm) is where a path stops;
+    ``regular_fmax`` (eV/Å) is where the climbing image starts; ``n_steps`` is
+    the step budget of the whole run. A new dict at every call.
+
+    It prints one line:
+
+    neb_settings: num_images 8 (both ends included), fmax 0.003 eV/Å,
+    regular_fmax 0.03 eV/Å, n_steps 600
+    """
+
+    print(NEB_SETTINGS_LINE)
+    return dict(NEB_SETTINGS)
 
 
 def save_default_reactions(model, path: Path | None = None, names=None) -> Path:

@@ -32,7 +32,7 @@ PROVISIONAL_UNEXPECTED_ORDER_PASSES = True
 # show_session(): the agent guide (notebooks/AGENT-GUIDE.md), then these three lines for the lesson
 # ---------------------------------------------------------------------------
 SESSION = (
-    "notebook    notebooks/alchemi-agent-02-data-and-batching.ipynb\n"
+    "notebook    notebooks/alchemi-agent-02-many-molecules-one-batch.ipynb\n"
     "helpers     from helpers import agent02 as helpers\n"
     "work in     notebooks/agent02_work/"
 )

@@ -182,7 +182,7 @@ def test_notebook_loads_the_step_files_in_order(notebook_cells):
 def test_every_helper_call_in_the_notebook_exists(notebook_cells):
     code = _code(notebook_cells)
     calls = set(re.findall(r"helpers\.(\w+)\(", code))
-    assert calls == {"configure_tutorial", "make_work_dir", "prepare_complexes"}
+    assert calls == {"configure_tutorial", "make_work_dir", "prepare_complexes", "load_run_settings"} | set(visualize.__all__)
     assert "show_session" not in code
     for name in agent06.__all__:
         assert callable(getattr(agent06, name)), name
@@ -212,7 +212,7 @@ def test_result_helpers_are_visualize_functions_re_exported_with_the_contract_na
 
 def test_notebook_has_no_saved_outputs_and_numbered_cell_ids(notebook_cells):
     cells = notebook_cells
-    assert all(re.fullmatch(r"a06-(\d\d(-b|-ask)?|new-\d)", c["id"]) for c in cells)
+    assert all(re.fullmatch(r"a06-(\d\d(-b|-ask|-sep)?|new-\d|settings)", c["id"]) for c in cells)
     assert all(not c.get("outputs") and c.get("execution_count") is None for c in cells if c["cell_type"] == "code")
 
 
@@ -314,15 +314,25 @@ def test_every_step_has_solution_results_and_analysis_cells(notebook_cells):
         )
     ask = "🔍 Ask your agent to analyze the results."
     ids = [c["id"] for c in notebook_cells]
-    for solution_id in ("a06-08", "a06-14", "a06-18", "a06-22"):
+    analysis = "*Your agent writes its analysis here. Without MCP, paste it from the chat.*"
+    results = {
+        "a06-08": ("a06-09", "helpers.visualize_interaction_energy(saved_step, interaction_energy, start_interaction_energy)\n"
+                             "helpers.visualize_frames_and_log(plain_store, plain_log)"),
+        "a06-14": ("a06-15", "helpers.visualize_separation(saved_step, interaction_energy, separation, nearest_contact)"),
+        "a06-18": ("a06-19", "helpers.visualize_displacement(plain_store, frozen_store, frozen_mask)"),
+        "a06-22": ("a06-23", "helpers.visualize_retired(stop_step, final_status, retire_store)"),
+    }
+    for solution_id, (results_id, call) in results.items():
         i = ids.index(solution_id)
-        assert ids[i + 1] == solution_id + "-ask" and "".join(notebook_cells[i + 1]["source"]) == ask
-        assert notebook_cells[i + 1]["cell_type"] == "markdown" and notebook_cells[i + 2]["cell_type"] == "code"
-        assert notebook_cells[i + 2]["id"] == {"a06-08": "a06-09", "a06-14": "a06-15", "a06-18": "a06-19", "a06-22": "a06-23"}[solution_id]
-        assert "".join(notebook_cells[i + 2]["source"]) == "# Analyze results - placeholder for agentic output"
+        result, request, answer = notebook_cells[i + 1], notebook_cells[i + 2], notebook_cells[i + 3]
+        assert result["id"] == results_id and result["cell_type"] == "code"
+        assert "".join(result["source"]) == call  # the helper call, pre-filled
+        assert request["id"] == solution_id + "-ask" and request["cell_type"] == "markdown"
+        assert "".join(request["source"]) == ask
+        assert answer["cell_type"] == "markdown" and "".join(answer["source"]) == analysis
     text = "\n".join("".join(c["source"]) for c in notebook_cells)
     assert "Done when" not in text and "| show" not in text and "Ask your agent to analyse" not in text
-    analysis = "*Your agent writes its analysis here. Without MCP, paste it from the chat.*"
+    assert "placeholder for agentic output" not in text
     assert sum("".join(c["source"]) == analysis for c in notebook_cells) == len(check.STEPS)
 
 
@@ -574,7 +584,7 @@ def test_configure_tutorial_silences_the_aimnet2_cutoff_warning_in_kernel_order(
     assert "another notice" in result.stderr  # the filter is narrow: other notices still print
 
 
-def test_public_plotters_show_one_picture_with_alt_text(shown):
+def test_public_plotters_show_one_picture_with_alt_text(shown, capsys):
     complexes = _complexes()
     step, separation, nearest = _separation_inputs()
     energy = np.linspace(-10.0, -4.0, 20)[:, None] * np.ones(3)
@@ -585,8 +595,9 @@ def test_public_plotters_show_one_picture_with_alt_text(shown):
     store = _Store(_trajectories(complexes))
     visualize.visualize_displacement(store, store, mask)
     pictures = [item for item in shown if "<img " in getattr(item, "data", "")]
-    lines = [item.data for item in shown if "<img " not in getattr(item, "data", "")]
-    assert len(pictures) == 4 and len(lines) == 4
+    assert len(pictures) == 4 and len(shown) == 4  # the lines are printed, not displayed
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) == 4
     alts = (
         views.LABELS["interaction"]["alt"],
         views.LABELS["separation"]["alt_energy"],
@@ -617,28 +628,33 @@ def test_figures_use_the_course_font_and_width():
     assert figure.axes[0].title.get_fontweight() == "bold"
 
 
-def test_frames_and_log_and_retired_show_a_player_and_a_table(shown, monkeypatch):
-    monkeypatch.setattr(views, "_player", lambda frames, names: ("player", names))
+def test_frames_and_log_and_retired_show_a_player_and_a_table(shown, capsys, monkeypatch):
+    monkeypatch.setattr(views, "_player", lambda frames, names, **readout: ("player", names, readout))
     complexes = _complexes()
     store = _Store(_trajectories(complexes))
     visualize.visualize_frames_and_log(store, _log())
-    assert shown[0] == ("player", ["pair one", "pair two", "pair three"])
-    assert "<table" in shown[1].data and "temperature" in shown[1].data
-    assert shown[2].data == (
+    assert shown[0] == ("player", ["pair one", "pair two", "pair three"], {})
+    assert "<table" in shown[1].data and "temperature" in shown[1].data and len(shown) == 2
+    assert capsys.readouterr().out == (
         "The log holds 60 records: 3 complexes at 20 logged steps, steps 0 to 190. "
-        f"The player shows {FRAMES} saved frames of each complex."
+        f"The player shows {FRAMES} saved frames of each complex.\n"
     )
     del shown[:]
+    capsys.readouterr()
+    monkeypatch.setattr(agent06, "FRAGMENT_A_SIZES", list(SPLITS))
     visualize.visualize_retired(np.array([-1, 60, -1]), np.array([0, 1, 0]), store)
     assert "Retired at step" in shown[0].data and "ran to the end" in shown[0].data
-    assert shown[1].data == "pair two was retired at step 60. The others ran to the end."
-    assert shown[2][0] == "player"
+    assert len(shown) == 2 and shown[1][0] == "player"  # the line is printed, not shown a second time
+    assert capsys.readouterr().out == "pair two was retired at step 60. The others ran to the end.\n"
+    readout = shown[1][2]
+    assert [len(r) for r in readout["readouts"]] == [FRAMES] * 3 and readout["retired_from"][0] is None
 
 
 def test_every_word_on_a_view_is_in_labels():
     words = [v for group in views.LABELS.values() for v in (group.values() if isinstance(group, dict) else [group])]
     assert all(isinstance(w, str) and w for w in words)
-    assert "·" not in "".join(words) and "—" not in "".join(words)
+    given = {views.LABELS["retired"]["contact_retired"]}  # the lead's wording, "·" included
+    assert "·" not in "".join(w for w in words if w not in given) and "—" not in "".join(words)
 
 
 # ---------------------------------------------------------------------------
@@ -1134,8 +1150,8 @@ def test_an_unexpected_line_follows_ok_and_the_check_exits_zero(tmp_path, capsys
     assert check.main(["check", "retire"]) == 1
 
 
-def test_result_lines_are_also_printed_as_plain_text(shown, capsys, monkeypatch):
-    monkeypatch.setattr(views, "_player", lambda frames, names: ("player", names))
+def test_result_lines_are_printed_once_as_plain_text(shown, capsys, monkeypatch):
+    monkeypatch.setattr(views, "_player", lambda frames, names, **readout: ("player", names))
     complexes = _complexes()
     step, separation, nearest = _separation_inputs()
     energy = np.linspace(-10.0, -4.0, 20)[:, None] * np.ones(3)
@@ -1148,4 +1164,45 @@ def test_result_lines_are_also_printed_as_plain_text(shown, capsys, monkeypatch)
     visualize.visualize_frames_and_log(store, _log())
     printed = capsys.readouterr().out.splitlines()
     markdown = [item.data for item in shown if type(item).__name__ == "Markdown"]
-    assert printed == markdown and len(printed) == 5
+    assert not markdown and len(printed) == 5  # every line is printed once and not displayed
+    assert printed[0].startswith("Mean along the run: ") and printed[1].startswith("Largest separation: ")
+    assert printed[2].startswith("Largest distance from the first saved frame")
+    assert printed[3] == "pair two was retired at step 60. The others ran to the end."
+    assert printed[4].startswith("The log holds ")
+
+
+def test_retired_readouts_follow_the_nearest_contact_and_the_retirement(monkeypatch):
+    complexes = _complexes()
+    store = _Store(_trajectories(complexes, stop=[None, 6, None]))
+    positions = views.store_frames(store)["positions"]
+    monkeypatch.setattr(agent06, "FRAGMENT_A_SIZES", list(SPLITS))
+    near = views.nearest_contact_frames(positions)
+    for p, split, d in zip(positions, SPLITS, near):
+        pair = np.linalg.norm(p[:, :split, None, :] - p[:, None, split:, :], axis=-1)
+        assert np.allclose(d, pair.reshape(len(p), -1).min(axis=1))  # the separation step's definition
+    readout = views.retired_readouts(positions, np.array([-1, 60, -1]))
+    stopped = readout["retired_from"][1]
+    assert readout["retired_from"][0] is None and readout["retired_from"][2] is None and stopped is not None
+    assert readout["readouts"][0][0] == f"nearest contact {near[0][0]:.2f} Å"
+    assert readout["readouts"][1][stopped - 1] == f"nearest contact {near[1][stopped - 1]:.2f} Å"
+    assert readout["readouts"][1][stopped] == f"nearest contact {near[1][stopped]:.2f} Å · retired at step 60"
+    assert all(line.endswith("retired at step 60") for line in readout["readouts"][1][stopped:])
+    html = views.player_html(views.store_frames(store), ["a", "b", "c"], **readout)
+    assert "retired at step 60" in html and "is-retired" in html and "av-contact" in html
+    monkeypatch.setattr(agent06, "FRAGMENT_A_SIZES", [])
+    assert views.retired_readouts(positions, np.array([-1, 60, -1])) == {}  # before prepare_complexes: no readout
+
+
+def test_players_keep_one_row_down_to_560_px():
+    frames = views.store_frames(_Store(_trajectories(_complexes())))
+    html = views.player_html(frames, ["a", "b", "c"])
+    assert "@media (max-width: 760px){.av-grid{grid-template-columns:repeat(var(--av-cols,3)" in html
+    assert "@media (max-width: 560px){.av-grid{grid-template-columns:repeat(2," in html
+
+
+def test_load_run_settings_returns_the_settings_and_prints_one_line(capsys):
+    settings = agent06.load_run_settings()
+    assert settings == dict(temperature=1000.0, dt=1.0, friction=0.01, n_steps=1000, seed=0)
+    assert capsys.readouterr().out == (
+        "run_settings: temperature 1000.0 K, dt 1.0 fs, friction 0.01 1/fs, n_steps 1000 MD steps, seed 0\n"
+    )

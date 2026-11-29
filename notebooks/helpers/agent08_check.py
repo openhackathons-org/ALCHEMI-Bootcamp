@@ -32,22 +32,9 @@ import numpy as np
 
 from . import agent08_views as views
 
-# The setup cell of the notebook, run before every step file.
-NEB_SETTINGS_LINE = (
-    "neb_settings = dict(num_images=8, fmax=0.003, regular_fmax=0.03, n_steps=600)"
-    "  # images per path, both ends; eV/Å; eV/Å; steps"
-)
-SETUP_CELL = (
-    "# Load the course helpers, the model, three reactions and the NEB settings\n"
-    "import torch\n"
-    "from helpers import agent08 as helpers\n"
-    "helpers.configure_tutorial()             # course display defaults\n"
-    "work_dir = helpers.make_work_dir()       # notebooks/agent08_work\n"
-    'device = torch.device("cuda" if torch.cuda.is_available() else "cpu")\n'
-    "model = helpers.load_model(device)\n"
-    "reactants, products, reaction_names = helpers.load_reactions(model)\n"
-    f"{NEB_SETTINGS_LINE}"
-)
+# The line of the setup cell that sets the NEB settings, and the setup cell itself, run before every step file.
+NEB_SETTINGS_LINE = "neb_settings = helpers.load_neb_settings()"
+SETUP_CELL = '# Load the course helpers, the model, three reactions and the NEB settings\nimport torch\nfrom helpers import agent08 as helpers\nhelpers.configure_tutorial()             # course display defaults\nwork_dir = helpers.make_work_dir()       # notebooks/agent08_work\ndevice = torch.device("cuda" if torch.cuda.is_available() else "cpu")\nmodel = helpers.load_model(device)\nreactants, products, reaction_names = helpers.load_reactions(model)\nneb_settings = helpers.load_neb_settings()'
 
 END_TOLERANCE = 1.0e-3  # Å, an end of a path against the structure the loader gave
 ENERGY_TOLERANCE = 5.0e-3  # eV, a learner's energy against a fresh model call

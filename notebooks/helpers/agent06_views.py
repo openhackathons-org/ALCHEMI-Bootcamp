@@ -72,6 +72,8 @@ LABELS = {
         "one": "{name} was retired at step {step}. The others ran to the end.",
         "none": "No complex was retired: every complex ran to the end.",
         "several": "Unexpected: {count} complexes were retired ({names}). The step retires one and lets the others run to the end.",
+        "contact": "nearest contact {distance} Å",
+        "contact_retired": "nearest contact {distance} Å · retired at step {step}",
     },
     "log": {
         "complex": "complex",
@@ -186,7 +188,14 @@ def _html_table(headers: list[str], rows: list[list[Any]]) -> str:
 _PLAYER_HEIGHT = 230  # px, the panel of each complex; the iframe grows to the player's height
 
 
-def player_html(frames: dict[str, Any], names: list[str], *, frame_interval_ms: int = 80) -> str:
+def player_html(
+    frames: dict[str, Any],
+    names: list[str],
+    *,
+    frame_interval_ms: int = 80,
+    readouts: list[list[str]] | None = None,
+    retired_from: list[int | None] | None = None,
+) -> str:
     """One document with a panel per complex, a play button and a slider over the saved frames.
 
     The panels share one frame index, so the complexes are shown at the same
@@ -194,6 +203,11 @@ def player_html(frames: dict[str, Any], names: list[str], *, frame_interval_ms: 
     Drawn by the course viewer (``shared/alchemi-viewer``): playback eases
     between saved frames and stops at the last one; each panel is framed so
     the complex stays in view over every frame.
+
+    With ``readouts`` (one list of strings per complex, one string per saved
+    frame) each panel shows the string of the frame on screen in a line under
+    its name. With ``retired_from`` (one saved-frame index or None per complex)
+    the name and the line of a complex turn grey from that frame on.
     """
 
     from ase.data import chemical_symbols
@@ -221,17 +235,54 @@ def player_html(frames: dict[str, Any], names: list[str], *, frame_interval_ms: 
     }
     mount = (
         "AlchemiViewer.mountPlayer(document.getElementById('root'),"
-        f"{_json_for_script(items)},{_json_for_script(options)});" + three._THEME_TO_BODY + three._AUTO_HEIGHT
+        f"{_json_for_script(items)},{_json_for_script(options)});"
+        + _ROW_SCRIPT
     )
+    if readouts is not None:
+        stopped = retired_from if retired_from is not None else [None] * len(items)
+        mount += _READOUT_SCRIPT.replace("READOUTS", _json_for_script(readouts)).replace(
+            "RETIRED", _json_for_script(stopped)
+        )
+    mount += three._THEME_TO_BODY + three._AUTO_HEIGHT
     return three._viewer_document("<div id='root'></div>", mount)
 
 
-def _player(frames: dict[str, Any], names: list[str]):
+# All panels in one row down to 560 px wide, two columns below; the course viewer drops to two
+# columns from 760 px, which splits three complexes over two rows in a notebook cell.
+_ROW_SCRIPT = (
+    "(function(){var st=document.createElement('style');st.textContent="
+    "'@media (max-width: 760px){.av-grid{grid-template-columns:repeat(var(--av-cols,3),minmax(0,1fr))}}"
+    "@media (max-width: 560px){.av-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}';"
+    "document.head.appendChild(st);})();"
+)
+
+
+# One line per panel, under its name, that follows the frame on screen. The player's counter reads "<frame> / <frames>"
+# (no step word), so the frame shown is read from it; the course viewer itself is not changed.
+_READOUT_SCRIPT = (
+    "(function(){var R=READOUTS,S=RETIRED;var root=document.getElementById('root');"
+    "var api=AlchemiViewer.players[AlchemiViewer.players.length-1];"
+    "var st=document.createElement('style');"
+    "st.textContent='.av-card.is-retired .av-head strong,.av-card.is-retired .av-contact{color:var(--av-mute)}';"
+    "document.head.appendChild(st);"
+    "var outs=api.cards.map(function(c){var d=document.createElement('div');d.className='av-readout av-contact';"
+    "d.style.margin='0';c.head.appendChild(d);return d;});"
+    "var counter=root.querySelector('.av-step');var last=-1;"
+    "var update=function(){var m=/(\\d+)/.exec(counter.textContent||'');if(!m)return;var f=Number(m[1])-1;"
+    "if(f===last)return;last=f;api.cards.forEach(function(c,i){var r=R[i]||[];"
+    "outs[i].textContent=r.length?r[Math.min(f,r.length-1)]:'';"
+    "c.card.classList.toggle('is-retired',S[i]!==null&&S[i]!==undefined&&f>=S[i]);});};"
+    "new MutationObserver(update).observe(counter,{childList:true,characterData:true,subtree:true});"
+    "var slider=root.querySelector('.av-slider');if(slider)slider.addEventListener('input',update);update();})();"
+)
+
+
+def _player(frames: dict[str, Any], names: list[str], **readout: Any):
     """The player of the saved frames as a notebook output, at most 920 px wide."""
 
     from IPython.display import HTML
 
-    document = player_html(frames, names)
+    document = player_html(frames, names, **readout)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", UserWarning)  # IPython suggests IFrame for the player's srcdoc
         return HTML(
@@ -241,14 +292,59 @@ def _player(frames: dict[str, Any], names: list[str]):
         )
 
 
-def _show_player(store: Any) -> None:
+def _show_player(store: Any, stop_step: Any = None) -> None:
+    """Show the player of a store; with ``stop_step`` each panel also shows its nearest contact and retirement."""
+
     from IPython.display import Markdown, display
 
     frames = store_frames(store)
     if frames_all_equal(frames["positions"]):
         display(Markdown(LABELS["same_frames"]))
         return
-    display(_player(frames, complex_names()))
+    readout = {} if stop_step is None else retired_readouts(frames["positions"], stop_step)
+    display(_player(frames, complex_names(), **readout))
+
+
+def nearest_contact_frames(positions: list[np.ndarray]) -> list[np.ndarray] | None:
+    """Nearest contact of each complex at each saved frame, in Å, as the separation step defines it.
+
+    Uses the fragment split of ``prepare_complexes``; None before it has run.
+    """
+
+    from . import agent06
+    from .agent06_check import _distances  # the lesson's one definition of the two distances
+
+    sizes = list(agent06.FRAGMENT_A_SIZES)
+    if len(sizes) != len(positions):
+        return None
+    return [
+        _distances(np.asarray(p, dtype=float), np.ones((np.asarray(p).shape[1], 1)), int(split))[1]
+        for p, split in zip(positions, sizes)
+    ]
+
+
+def retired_readouts(positions: list[np.ndarray], stop_step: Any) -> dict[str, Any]:
+    """Per complex and saved frame, the line under its panel, and the frame from which a retired complex stands still."""
+
+    from .agent06_check import still_from
+
+    contacts = nearest_contact_frames(positions)
+    if contacts is None:
+        return {}
+    steps = _array(stop_step).reshape(-1)
+    labels = LABELS["retired"]
+    readouts, retired_from = [], []
+    for k, (p, near) in enumerate(zip(positions, contacts)):
+        stopped = still_from(np.asarray(p, dtype=float)) if k < len(steps) and steps[k] >= 0 else None
+        retired_from.append(stopped)
+        lines = []
+        for f, d in enumerate(near):
+            if stopped is not None and f >= stopped:
+                lines.append(labels["contact_retired"].format(distance=f"{d:.2f}", step=int(steps[k])))
+            else:
+                lines.append(labels["contact"].format(distance=f"{d:.2f}"))
+        readouts.append(lines)
+    return {"readouts": readouts, "retired_from": retired_from}
 
 
 # --------------------------------------------------------------------------
@@ -471,8 +567,11 @@ def _separation_figure(data: dict[str, Any]):
             for k, axis in enumerate(axes[0]):
                 axis.plot(data["step"], data["interaction_energy"][:, k], color=INK)
             axes[0][0].set_ylabel(LABELS["interaction"]["ylabel_no_unit"])
+        from matplotlib.ticker import MaxNLocator
+
         for k, axis in enumerate(distance_axes):
             _distance_panel(axis, data, k)
+            axis.xaxis.set_major_locator(MaxNLocator(nbins=3, integer=True))  # 17 px step numbers stay apart
         for k, axis in enumerate(axes[0]):
             axis.set_title(data["names"][k])
         distance_axes[0].set_ylabel(labels["ylabel"])

@@ -391,3 +391,49 @@ def test_wrapped_model_view_prints_outputs_shapes_units_and_device(monkeypatch, 
     assert capsys.readouterr().out.splitlines() == [
         "wrapper outputs: energy, forces; energy (90, 1) eV; forces (1140, 3) eV/Å; device cpu"
     ]
+
+
+_STEPS_IN_NOTEBOOK = [
+    # (solution cell, results cell, helper call in the results cell, analysis cell)
+    ("agent05-cand-7", "agent05-cand-8", "helpers.visualize_wrapped_model_outputs(aceff_model)", "agent05-new-1"),
+    (
+        "agent05-cand-11",
+        "agent05-cand-12",
+        "helpers.visualize_interaction_curves(scan_labels, composed=composed_energy, wrapped=aceff_energy)",
+        "agent05-new-4",
+    ),
+    (
+        "agent05-cand-14",
+        "agent05-cand-15",
+        "helpers.visualize_relaxed_forces(relaxed_batch, relaxed_max_force, force_threshold)",
+        "agent05-new-6",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["alchemi-agent-05-guest-model.ipynb", "executed/alchemi-agent-05-guest-model.executed.ipynb"],
+)
+def test_each_step_runs_solution_results_request_analysis(path):
+    """Each step: solution cell, results cell pre-filled with the helper call, the request line,
+    the analysis cell; the learner notebook has no outputs and no placeholder comment."""
+
+    import json
+
+    cells = json.loads((_NOTEBOOK_DIR / path).read_text(encoding="utf-8"))["cells"]
+    ids = [cell["id"] for cell in cells]
+    by_id = {cell["id"]: cell for cell in cells}
+    learner = "executed" not in path
+    for solution, results, call, analysis in _STEPS_IN_NOTEBOOK:
+        start = ids.index(solution)
+        assert ids[start : start + 4] == [solution, results, f"{solution}-ask", analysis]
+        cell = by_id[results]
+        assert cell["cell_type"] == "code" and "".join(cell["source"]) == call
+        assert "placeholder" not in "".join(cell["source"])
+        assert "".join(by_id[f"{solution}-ask"]["source"]) == "🔍 Ask your agent to analyze the results."
+        if learner:
+            assert cell["outputs"] == []
+            assert "".join(by_id[analysis]["source"]) == (
+                "*Your agent writes its analysis here. Without MCP, paste it from the chat.*"
+            )

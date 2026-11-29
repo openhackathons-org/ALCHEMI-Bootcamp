@@ -18,7 +18,7 @@ sys.path.insert(0, str(_NOTEBOOK_DIR))
 from helpers import agent02, agent02_checks
 from helpers import agent02_text as T
 
-NOTEBOOK = _NOTEBOOK_DIR / "alchemi-agent-02-data-and-batching.ipynb"
+NOTEBOOK = _NOTEBOOK_DIR / "alchemi-agent-02-many-molecules-one-batch.ipynb"
 ANALYSIS_CELL = "*Your agent writes its analysis here. Without MCP, paste it from the chat.*"
 ASK_CELL = "🔍 Ask your agent to analyze the results."
 VISUALIZE = ("visualize_batch_rows", "visualize_build_routes", "visualize_energy_and_forces", "visualize_fields", "visualize_store")
@@ -59,20 +59,36 @@ def test_solution_cells_name_the_contract_files():
     assert not any("".join(c["source"]).startswith("%load") for c in _cells())
 
 
-def test_each_step_is_solution_results_then_analysis():
-    """Per step: solution cell, the request to analyze, the results cell; the analysis cell follows, after at most one reading line."""
+RESULTS_CALLS = (  # the results cell of each step, in step order: one helper from helpers/visualize/
+    "helpers.visualize_fields(caffeine_data)",
+    "helpers.visualize_batch_rows(batch)",
+    "helpers.visualize_batch_rows(my_batch)",
+    "helpers.visualize_build_routes(build_table)",
+    "helpers.visualize_energy_and_forces(batch, energy, forces)",
+    "helpers.visualize_store(store_path, batch, loaded_batch)",
+)
+
+
+def test_each_step_is_solution_results_request_then_analysis():
+    """Per step: solution cell, results cell with the helper call, the request to analyze, then the analysis cell."""
 
     cells = _cells()
     text = ["".join(c["source"]) for c in cells]
     solutions = [i for i, t in enumerate(text) if t.startswith("# your agent writes this step here")]
-    results = [i for i, (t, c) in enumerate(zip(text, cells)) if c["cell_type"] == "code" and t == "# Analyze results - placeholder for agentic output"]
+    results = [i for i, (t, c) in enumerate(zip(text, cells)) if c["cell_type"] == "code" and t.startswith("helpers.visualize_")]
     analysis = [i for i, t in enumerate(text) if t == ANALYSIS_CELL]
     assert len(solutions) == len(results) == len(analysis) == len(agent02_checks.STEPS)
+    assert tuple(text[i] for i in results) == RESULTS_CALLS
     for sol, res, ana in zip(solutions, results, analysis):
-        assert res == sol + 2 and ana in (res + 1, res + 2)
-        assert cells[sol + 1]["cell_type"] == "markdown" and text[sol + 1] == ASK_CELL
-        assert cells[sol + 1]["id"] == cells[sol]["id"] + "-ask"
-        assert cells[res]["cell_type"] == "code" and cells[ana]["cell_type"] == "markdown"
+        ask = res + 1
+        assert res == sol + 1 and ana == ask + 1
+        assert cells[res]["cell_type"] == "code" and cells[res].get("outputs", []) == []  # no outputs in the learner notebook
+        assert cells[ask]["cell_type"] == "markdown" and text[ask] == ASK_CELL
+        assert cells[ask]["id"] == cells[sol]["id"] + "-ask"
+        assert cells[ana]["cell_type"] == "markdown"
+    ids = [c["id"] for c in cells]
+    assert ids[ids.index("a02-new-1") + 1] == "a02-09" and ids[ids.index("a02-new-7") + 1] == "a02-24"  # kept lines follow the analysis
+    assert not any("placeholder" in t for t in text)
     assert not any(t.startswith("# ask your agent to show the result") for t in text)
     assert not any(re.search(r"Ask your agent (which|how many|at which|by what)", t) for t in text)  # the first pass's analysis tasks are gone
 
@@ -143,7 +159,7 @@ def test_show_session_shows_the_agent_guide_then_three_lines(capsys, monkeypatch
     assert [o.data for o in shown] == [guide] and guide.splitlines()[0] not in kernel_out
     assert kernel_out.splitlines() == out.splitlines()[-3:]
     assert out.splitlines()[-3:] == [
-        "notebook    notebooks/alchemi-agent-02-data-and-batching.ipynb",
+        "notebook    notebooks/alchemi-agent-02-many-molecules-one-batch.ipynb",
         "helpers     from helpers import agent02 as helpers",
         "work in     notebooks/agent02_work/",
     ]

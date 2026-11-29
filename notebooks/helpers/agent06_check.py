@@ -62,7 +62,7 @@ SETUP_CELL = (
     "helpers.configure_tutorial()\n"
     "work_dir = helpers.make_work_dir()\n"
     "complexes, composed_model, fragment_a_sizes = helpers.prepare_complexes()\n"
-    "run_settings = dict(temperature=1000.0, dt=1.0, friction=0.01, n_steps=1000, seed=0)\n"
+    "run_settings = helpers.load_run_settings()\n"
 )
 
 STILL = 1.0e-6  # Å: a complex that moves less than this between saved frames stands still

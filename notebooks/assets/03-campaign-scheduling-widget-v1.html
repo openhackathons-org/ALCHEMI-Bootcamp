@@ -13,25 +13,25 @@
 <style>
 .alchemi-sched,.alchemi-sched *{box-sizing:border-box}
 .alchemi-sched{width:100%;max-width:1104px;margin:0 auto;
-  font-family:'NVIDIA Sans','NVIDIA Sans Regular',Arial,Helvetica,sans-serif;color:#F3F4F6}
+  font-family:'NVIDIA Sans','NVIDIA Sans Regular',Arial,Helvetica,sans-serif;color:#1A1A1A}
 .alchemi-sched .as-bar{display:flex;align-items:center;gap:10px;margin:10px 0;padding:0 24px;
   min-width:0;flex-wrap:wrap}
 .alchemi-sched .as-bar>*{min-width:0}
-.alchemi-sched .as-btn{font:600 12px/1 'NVIDIA Sans',Arial,sans-serif;color:#F3F4F6;
-  background:#20262C;border:1px solid #4B565F;border-radius:4px;padding:9px 14px;
+.alchemi-sched .as-btn{font:600 12px/1 'NVIDIA Sans',Arial,sans-serif;color:#1A1A1A;
+  background:#FFFFFF;border:1px solid #D4D4D4;border-radius:4px;padding:9px 14px;
   cursor:pointer;min-width:84px;max-width:100%;overflow:hidden;text-overflow:ellipsis;
   white-space:nowrap}
 .alchemi-sched .as-btn:hover{border-color:#76B900}
 .alchemi-sched .as-btn:focus-visible{outline:2px solid #76B900;outline-offset:2px}
 .alchemi-sched .as-spacer{flex:1 1 24px}
-.alchemi-sched .as-hint{flex:0 1 auto;max-width:100%;font-size:12px;font-weight:500;color:#A8B0B8;
+.alchemi-sched .as-hint{flex:0 1 auto;max-width:100%;font-size:12px;font-weight:500;color:#4A4A4A;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .alchemi-sched svg{display:block;width:100%;height:auto;border-radius:8px}
 @media(max-width:520px){
   .alchemi-sched .as-spacer{display:none}
   .alchemi-sched .as-hint{flex:1 1 100%;white-space:normal;overflow-wrap:anywhere}
 }
-html,body{margin:0;padding:0;background:#0E1214}
+html,body{margin:0;padding:0;background:#FFFFFF}
 </style>
 </head>
 <body>
@@ -45,46 +45,46 @@ html,body{margin:0;padding:0;background:#0E1214}
   </div>
   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1104 470"
        font-family="'NVIDIA Sans', 'NVIDIA Sans Regular', Arial, Helvetica, sans-serif">
-      <rect width="1104" height="470" fill="#171D20" />
-      <rect x="24" y="20" width="1056" height="28" rx="6" fill="#1B2126" stroke="#3A444D" />
-      <text x="40" y="38" font-size="9.5" font-weight="700" letter-spacing="1.2" fill="#68737E">PROGRESS</text>
+      <rect width="1104" height="470" fill="#FFFFFF" />
+      <rect x="24" y="20" width="1056" height="28" rx="6" fill="#FFFFFF" stroke="#D4D4D4" />
+      <text x="40" y="38" font-size="9.5" font-weight="700" letter-spacing="1.2" fill="#6F6F6F">PROGRESS</text>
       <g id="as-ticks"></g>
       <rect id="as-seek" x="216" y="20" width="700" height="28" fill="transparent" style="cursor:pointer" />
       <g>
-        <rect x="24" y="62" width="1056" height="108" rx="8" fill="#1B2126" stroke="#4B565F" />
-        <text x="44" y="112" font-size="15" font-weight="600" fill="#F3F4F6" data-as-fit="210">Run in stages</text>
-        <text x="44" y="132" font-size="11.5" font-weight="500" fill="#8A939B" data-as-fit="210">NVT on whole batch, then NVE</text>
+        <rect x="24" y="62" width="1056" height="108" rx="8" fill="#FFFFFF" stroke="#D4D4D4" />
+        <text x="44" y="112" font-size="15" font-weight="600" fill="#1A1A1A" data-as-fit="210">Run in stages</text>
+        <text x="44" y="132" font-size="11.5" font-weight="500" fill="#4A4A4A" data-as-fit="210">NVT on whole batch, then NVE</text>
         <g id="as-strip-0"></g>
-        <text id="as-tally-0" x="274" y="152" font-size="11" font-weight="500" fill="#8A939B"></text>
-        <text x="861" y="104" font-size="9.5" font-weight="700" letter-spacing="1.2" fill="#68737E">COMPLETED</text>
-        <rect x="861" y="114" width="199" height="12" rx="3" fill="#171D20" stroke="#3A444D" />
-        <rect id="as-bar-0" x="861" y="114" width="0" height="12" rx="3" fill="#2E8A73" />
+        <text id="as-tally-0" x="274" y="152" font-size="11" font-weight="500" fill="#4A4A4A"></text>
+        <text x="861" y="104" font-size="9.5" font-weight="700" letter-spacing="1.2" fill="#6F6F6F">COMPLETED</text>
+        <rect x="861" y="114" width="199" height="12" rx="3" fill="#F4F4F4" stroke="#D4D4D4" />
+        <rect id="as-bar-0" x="861" y="114" width="0" height="12" rx="3" fill="#6F6F6F" style="transition:width .55s ease" />
       </g>
       <g>
-        <rect x="24" y="184" width="1056" height="108" rx="8" fill="#1B2126" stroke="#4B565F" />
-        <text x="44" y="234" font-size="15" font-weight="600" fill="#F3F4F6" data-as-fit="210">FusedStage</text>
-        <text x="44" y="254" font-size="11.5" font-weight="500" fill="#8A939B" data-as-fit="210">Each trajectory changes stage independently</text>
+        <rect x="24" y="184" width="1056" height="108" rx="8" fill="#FFFFFF" stroke="#D4D4D4" />
+        <text x="44" y="234" font-size="15" font-weight="600" fill="#1A1A1A" data-as-fit="210">FusedStage</text>
+        <text x="44" y="254" font-size="11.5" font-weight="500" fill="#4A4A4A" data-as-fit="210">Each trajectory changes stage independently</text>
         <g id="as-strip-1"></g>
-        <text id="as-tally-1" x="274" y="274" font-size="11" font-weight="500" fill="#8A939B"></text>
-        <text x="861" y="226" font-size="9.5" font-weight="700" letter-spacing="1.2" fill="#68737E">COMPLETED</text>
-        <rect x="861" y="236" width="199" height="12" rx="3" fill="#171D20" stroke="#3A444D" />
-        <rect id="as-bar-1" x="861" y="236" width="0" height="12" rx="3" fill="#2E8A73" />
+        <text id="as-tally-1" x="274" y="274" font-size="11" font-weight="500" fill="#4A4A4A"></text>
+        <text x="861" y="226" font-size="9.5" font-weight="700" letter-spacing="1.2" fill="#6F6F6F">COMPLETED</text>
+        <rect x="861" y="236" width="199" height="12" rx="3" fill="#F4F4F4" stroke="#D4D4D4" />
+        <rect id="as-bar-1" x="861" y="236" width="0" height="12" rx="3" fill="#6F6F6F" style="transition:width .55s ease" />
       </g>
       <g>
-        <rect x="24" y="306" width="1056" height="108" rx="8" fill="#1B2126" stroke="#76B900" stroke-width="1.6" />
-        <text x="44" y="356" font-size="15" font-weight="600" fill="#F3F4F6" data-as-fit="210">FusedStage + inflight</text>
-        <text x="44" y="376" font-size="11.5" font-weight="500" fill="#8A939B" data-as-fit="210">Finished trajectories are replaced</text>
+        <rect x="24" y="306" width="1056" height="108" rx="8" fill="#FFFFFF" stroke="#76B900" stroke-width="1.6" />
+        <text x="44" y="356" font-size="15" font-weight="600" fill="#1A1A1A" data-as-fit="210">FusedStage + inflight</text>
+        <text x="44" y="376" font-size="11.5" font-weight="500" fill="#4A4A4A" data-as-fit="210">Finished trajectories are replaced</text>
         <g id="as-strip-2"></g>
-        <text id="as-tally-2" x="274" y="396" font-size="11" font-weight="500" fill="#8A939B"></text>
-        <text x="861" y="348" font-size="9.5" font-weight="700" letter-spacing="1.2" fill="#68737E">COMPLETED</text>
-        <rect x="861" y="358" width="199" height="12" rx="3" fill="#171D20" stroke="#3A444D" />
-        <rect id="as-bar-2" x="861" y="358" width="0" height="12" rx="3" fill="#2E8A73" />
+        <text id="as-tally-2" x="274" y="396" font-size="11" font-weight="500" fill="#4A4A4A"></text>
+        <text x="861" y="348" font-size="9.5" font-weight="700" letter-spacing="1.2" fill="#6F6F6F">COMPLETED</text>
+        <rect x="861" y="358" width="199" height="12" rx="3" fill="#F4F4F4" stroke="#D4D4D4" />
+        <rect id="as-bar-2" x="861" y="358" width="0" height="12" rx="3" fill="#76B900" style="transition:width .55s ease" />
       </g>
-      <g font-size="12" font-weight="500" fill="#A8B0B8">
-        <rect x="253" y="432" width="24" height="15" rx="3" fill="#2E6F9E" stroke="#4D8CBC" /><text x="285" y="444">Running NVT</text>
-        <rect x="400" y="432" width="24" height="15" rx="3" fill="#C56A2D" stroke="#D8823F" /><text x="432" y="444">Running NVE</text>
-        <rect x="535" y="432" width="24" height="15" rx="3" fill="#2A3238" stroke="#4B565F" /><path d="M542 439l3 3 6-6" fill="none" stroke="#8A939B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /><text x="567" y="444">Converged, waiting</text>
-        <rect x="713" y="432" width="24" height="15" rx="3" fill="#76B900" stroke="#8FD117" /><text x="745" y="444">Inflight batching</text>
+      <g font-size="12" font-weight="500" fill="#4A4A4A">
+        <rect x="253" y="432" width="24" height="15" rx="3" fill="#FFFFFF" stroke="#4A4A4A" /><text x="285" y="444">Running NVT</text>
+        <rect x="400" y="432" width="24" height="15" rx="3" fill="#76B900" stroke="#76B900" /><text x="432" y="444">Running NVE</text>
+        <rect x="535" y="432" width="24" height="15" rx="3" fill="#F4F4F4" stroke="#D4D4D4" /><path d="M542 439l3 3 6-6" fill="none" stroke="#4A4A4A" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /><text x="567" y="444">Converged, waiting</text>
+        <rect x="713" y="432" width="24" height="15" rx="3" fill="#FFFFFF" stroke="#4B7A00" /><text x="745" y="444">Inflight batching</text>
       </g>
   </svg>
 </div>
@@ -148,11 +148,11 @@ html,body{margin:0;padding:0;background:#0E1214}
   var RUNS = [sim(1), sim(2), sim(3)];
   var LEAD = Math.max(1, RUNS[0][STEPS-1].c, RUNS[1][STEPS-1].c, RUNS[2][STEPS-1].c);
 
-  var EMPTY = { fill: '#171D20', stroke: '#3A444D', dash: '3 3', check: 0, ring: 0 };
-  var NVT_STAGE = { fill: '#2E6F9E', stroke: '#3D82B4', dash: '0', check: 0, ring: 0 };
-  var NVE_STAGE = { fill: '#C56A2D', stroke: '#D8823F', dash: '0', check: 0, ring: 0 };
-  var HELD  = { fill: '#2A3238', stroke: '#4B565F', dash: '0', check: 1, ring: 0 };
-  var FRESH = { fill: '#76B900', stroke: '#8FD117', dash: '0', check: 0, ring: 1 };
+  var EMPTY = { fill: '#F4F4F4', stroke: '#D4D4D4', dash: '3 3', check: 0, ring: 0 };
+  var NVT_STAGE = { fill: '#FFFFFF', stroke: '#4A4A4A', dash: '0', check: 0, ring: 0 };
+  var NVE_STAGE = { fill: '#76B900', stroke: '#76B900', dash: '0', check: 0, ring: 0 };
+  var HELD  = { fill: '#F4F4F4', stroke: '#D4D4D4', dash: '0', check: 1, ring: 0 };
+  var FRESH = { fill: '#FFFFFF', stroke: '#4B7A00', dash: '0', check: 0, ring: 1 };
   var S = { f: NVT_STAGE, n: NVE_STAGE, h1: HELD, h2: HELD, e: EMPTY };
   var ROW_Y = [62, 184, 306];
 
@@ -198,7 +198,7 @@ html,body{margin:0;padding:0;background:#0E1214}
     for (var i = 0; i < STEPS; i++) {
       var t = node('rect', {
         x: 216 + i * (700 / STEPS), y: 28, width: 700 / STEPS - 4, height: 12, rx: 2,
-        fill: '#242B31', style: 'transition:fill .18s ease'
+        fill: '#EEEEEE', style: 'transition:fill .45s ease'
       });
       tickG.appendChild(t);
       tickEls.push(t);
@@ -211,12 +211,12 @@ html,body{margin:0;padding:0;background:#0E1214}
         var ox = 274 + j * 35, oy = rowY + 36;
         var box = node('rect', {
           x: ox, y: oy, width: 30, height: 30, rx: 4,
-          style: 'transition:fill .22s ease, stroke .22s ease'
+          fill: '#FFFFFF', stroke: '#D4D4D4', style: 'transition:fill .5s ease, stroke .5s ease'
         });
         var tick = node('path', {
           d: 'M' + (ox + 9) + ' ' + (oy + 15) + 'l4 4 8-8',
-          fill: 'none', stroke: '#8A939B', 'stroke-width': 2,
-          'stroke-linecap': 'round', 'stroke-linejoin': 'round'
+          fill: 'none', stroke: '#6F6F6F', 'stroke-width': 2, opacity: 0,
+          'stroke-linecap': 'round', 'stroke-linejoin': 'round', style: 'transition:opacity .4s ease'
         });
         g.appendChild(box); g.appendChild(tick);
         row.push({ box: box, tick: tick });
@@ -228,7 +228,7 @@ html,body{margin:0;padding:0;background:#0E1214}
 
     function paint() {
       tickEls.forEach(function (t, i) {
-        t.setAttribute('fill', i === frame ? '#F3F4F6' : (i < frame ? '#4B565F' : '#242B31'));
+        t.setAttribute('fill', i === frame ? '#1A1A1A' : (i < frame ? '#B8C2C9' : '#EEEEEE'));
       });
       RUNS.forEach(function (run, n) {
         var fr = run[frame], cnt = { f: 0, n: 0, h: 0, e: 0 };

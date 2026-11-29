@@ -50,13 +50,25 @@ def work(tmp_path, monkeypatch):
 # --- session and setup -------------------------------------------------------
 
 
+def _loader_lines(out: str) -> list[str]:
+    """The printed loader lines with their wrapping undone (continuation lines start with two spaces)."""
+
+    lines: list[str] = []
+    for line in out.splitlines():
+        if line.startswith("  ") and lines:
+            lines[-1] += " " + line.strip()
+        else:
+            lines.append(line)
+    return lines
+
+
 def test_setup_cell_is_ten_lines_and_names_every_budget():
     lines = helpers.SETUP_CELL.splitlines()
     assert len(lines) <= 10
     assert lines[0].startswith("# ")
     budget_line = next(line for line in lines if line.startswith("ft_steps"))
     assert budget_line.split("=")[0].replace(" ", "").split(",") == list(helpers.BUDGET_NAMES)
-    assert "120, 16, 400, 1500, 800" in budget_line
+    assert budget_line.split("=")[1].strip() == "helpers.load_run_settings()"
     assert any(line.startswith("starts, test_starts = helpers.load_starts(n_replicas)") for line in lines)
     assert "show_session" not in helpers.SETUP_CELL  # the agent guide is not shown in the notebook
 
@@ -145,44 +157,61 @@ def _notebook_code_cells() -> list[str]:
     return ["".join(cell["source"]) for cell in cells if cell["cell_type"] == "code"]
 
 
+# The open exercise "keep the best weights": no results cell, no step check, no sample, not validated.
+OPEN_STEP_SOLUTION = "a09-best-code"
+OPEN_STEP_TASK = "a09-best"
+
+
 def test_notebook_loads_the_same_steps():
     """The notebook has one solution cell per step, in the order of the check, with its ``%load`` line."""
 
     pattern = r"# your agent writes this step here\n# without MCP: %load agent09_work/(\w+\.py)"
-    loads = [re.fullmatch(pattern, cell.strip()) for cell in _notebook_code_cells()]
+    cells = json.loads(NOTEBOOK.read_text(encoding="utf-8"))["cells"]
+    code = ["".join(c["source"]) for c in cells if c["cell_type"] == "code" and c["id"] != OPEN_STEP_SOLUTION]
+    loads = [re.fullmatch(pattern, cell.strip()) for cell in code]
     assert [m.group(1) for m in loads if m] == [s.file for s in check.STEPS.values()]
 
 
-RESULTS_CELL = "# Analyze results - placeholder for agentic output"  # one line; the agent fills the cell
-
-
-def test_each_step_has_one_results_cell_after_its_solution_cell():
-    code = _notebook_code_cells()
-    solutions = [i for i, cell in enumerate(code) if cell.startswith("# your agent writes this step here")]
-    assert len(solutions) == 5
-    for i in solutions:
-        assert code[i + 1] == RESULTS_CELL
-    assert sum(cell == RESULTS_CELL for cell in code) == 5
-    assert "helpers/visualize/" not in "".join(code)
-
-
+# Each step's results cell holds the helper call(s), pre-filled in the lesson.
+RESULTS_CALLS = {
+    "a09-10": "helpers.visualize_loss(ft_loss_history)\nhelpers.visualize_errors(test_path, base_model, finetuned_model)",
+    "a09-14": "helpers.visualize_store(labeled_path)",
+    "a09-18": "helpers.visualize_loss(loss_history)",
+    "a09-22": "helpers.visualize_stability(student_frames_path, stability)",
+    "a09-26": "helpers.visualize_structure(teacher_rdf, student_rdf, labeled_path, student_frames_path)",
+}
 ASK_CELL = "🔍 Ask your agent to analyze the results."
 
 
-def test_an_ask_cell_sits_between_each_solution_cell_and_its_results_cell():
+def test_each_step_runs_solution_results_request_analysis():
     cells = json.loads(NOTEBOOK.read_text(encoding="utf-8"))["cells"]
-    asks = [i for i, cell in enumerate(cells) if "".join(cell["source"]) == ASK_CELL]
-    assert len(asks) == 5
-    for i in asks:
-        solution, ask, results = cells[i - 1], cells[i], cells[i + 1]
-        assert ask["cell_type"] == "markdown" and ask["id"] == solution["id"] + "-ask"
-        assert "".join(solution["source"]).startswith("# your agent writes this step here")
-        assert "".join(results["source"]) == RESULTS_CELL
+    solutions = [i for i, c in enumerate(cells) if "".join(c["source"]).startswith("# your agent writes this step here")]
+    open_step = [i for i in solutions if cells[i]["id"] == OPEN_STEP_SOLUTION]
+    solutions = [i for i in solutions if i not in open_step]
+    assert len(solutions) == 5 and len(open_step) == 1
+    for i in open_step:  # the open exercise: solution, request, analysis
+        assert cells[i + 1]["id"] == OPEN_STEP_SOLUTION + "-ask" and "".join(cells[i + 1]["source"]) == ASK_CELL
+        assert "".join(cells[i + 2]["source"]) == ANALYSIS_PLACEHOLDER
+    for i in solutions:
+        solution, results, ask = cells[i], cells[i + 1], cells[i + 2]
+        assert results["cell_type"] == "code" and not results.get("outputs")
+        assert "".join(results["source"]) == RESULTS_CALLS[results["id"]], results["id"]
+        assert ask["cell_type"] == "markdown" and "".join(ask["source"]) == ASK_CELL
+        assert ask["id"] == solution["id"] + "-ask"
+        assert "".join(cells[i + 3]["source"]) == ANALYSIS_PLACEHOLDER, cells[i + 3]["id"]
+    assert sum("".join(c["source"]) == ASK_CELL for c in cells) == 6
+    ids = [c["id"] for c in cells]
+    assert ids[ids.index("a09-new-8") + 1] == "a09-23"  # the liquid criteria follow the analysis cell
+    text = "\n".join("".join(c["source"]) for c in cells)
+    assert "placeholder for agentic output" not in text and "helpers/visualize/" not in text
+    for calls in RESULTS_CALLS.values():
+        for line in calls.splitlines():
+            assert callable(getattr(helpers, line.split("(")[0].removeprefix("helpers."))), line
 
 
 def test_task_cells_have_no_show_row_or_done_when_line():
     cells = json.loads(NOTEBOOK.read_text(encoding="utf-8"))["cells"]
-    text = "\n".join("".join(cell["source"]) for cell in cells).replace(ASK_CELL, "")
+    text = "\n".join("".join(cell["source"]) for cell in cells if cell["id"] != OPEN_STEP_TASK).replace(ASK_CELL, "")
     for gone in ("| show |", "Done when", "Ask your agent", "prompt-check", "helpers.show_"):
         assert gone not in text.replace("helpers.show_session()", ""), gone
 
@@ -206,7 +235,7 @@ def test_notebook_text_holds_no_result_values():
     for value in ("63 meV", "0.46", "0.43", "0.35", "20 to 70", "20 times"):
         assert value not in text, value
     analyses = [c for c in cells if "".join(c["source"]) == ANALYSIS_PLACEHOLDER]
-    assert len(analyses) == 6
+    assert len(analyses) == 7  # five steps, the open exercise, the closing results
 
 
 def test_notebook_setup_cell_is_the_one_the_check_runs():
@@ -232,7 +261,9 @@ def test_cut_has_both_files_a_record_and_a_licence():
 
 def test_starts_are_equilibrated_liquid_of_the_training_densities(capsys):
     starts, test_starts = helpers.load_starts(16)
-    printed = capsys.readouterr().out.splitlines()
+    out = capsys.readouterr().out
+    assert all(len(line) <= 100 for line in out.splitlines())
+    printed = _loader_lines(out)
     assert printed[0].startswith("starts, test_starts: 16 liquid SiC cells each, 216 atoms,")
     assert [line.split(":")[0] for line in printed[1:]] == ["note for your agent"] * 2
     assert len(starts) == len(test_starts) == 16
@@ -522,7 +553,9 @@ def test_prepare_finetuning_scores_the_published_model_by_frame_kind(work, monke
 
     monkeypatch.setenv("ALCHEMI_AGENT09_SUBSET", "4,3")
     _, test_path, base = helpers.prepare_finetuning(torch.device("cpu"))
-    printed = capsys.readouterr().out.splitlines()
+    out = capsys.readouterr().out
+    assert all(len(line) <= 100 for line in out.splitlines())
+    printed = _loader_lines(out)
     assert printed[0].startswith("train_path, test_path: 7 DFT frames of liquid, quenched and amorphous SiC")
     assert [line.split(":")[0] for line in printed[1:]] == ["note for your agent"] * 2
     result = helpers.score(base, test_path)
@@ -567,3 +600,27 @@ def test_visualize_store_line_lists_the_saved_fields(tmp_path, monkeypatch, caps
     _, rows = helpers.store_fields(path)
     assert shown[0].endswith(" Saved fields: " + ", ".join(row[0] for row in rows) + ".")
     assert capsys.readouterr().out.endswith("\n" + shown[0] + "\n")  # the store fixture's loader prints first
+
+
+def test_load_run_settings_returns_the_budgets_and_prints_them(capsys):
+    assert helpers.load_run_settings() == (120, 16, 400, 1500, 800)
+    out = capsys.readouterr().out
+    assert all(len(line) <= 100 for line in out.splitlines())
+    assert _loader_lines(out) == [
+        "run settings: ft_steps 120 (optimizer steps of the fine-tune), n_replicas 16 (copies in the teacher's "
+        "MD and in the student's run), md_steps 400 (MD steps of the teacher's MD), train_steps 1500 (training steps of the student), "
+        "test_steps 800 (MD steps of the student's run)"
+    ]
+
+
+def test_data_and_settings_hints_follow_the_setup_cell_and_match_the_run_settings():
+    cells = json.loads(NOTEBOOK.read_text(encoding="utf-8"))["cells"]
+    ids = [c["id"] for c in cells]
+    assert ids[ids.index("a09-04") + 1 : ids.index("a09-04") + 3] == ["a09-data", "a09-settings"]
+    table = cells[ids.index("a09-settings")]
+    assert table["id"] == "a09-settings" and table["cell_type"] == "markdown"
+    lines = [line.removeprefix(">").strip() for line in "".join(table["source"]).splitlines()]
+    rows = [line for line in lines if line.startswith("| `")]  # the table sits in a Hint box
+    values = {row.split("|")[1].strip().strip("`"): int(row.split("|")[2]) for row in rows}
+    assert values == dict(zip(helpers.BUDGET_NAMES, helpers.RUN_SETTINGS))
+

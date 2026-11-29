@@ -33,6 +33,8 @@ from .visualize.agent07 import (
 __all__ = [
     "CudaCompletionSink",
     "configure_tutorial",
+    "load_capacity",
+    "load_stage_settings",
     "make_work_dir",
     "prepare_ncia_trajectories",
     "show_scheduling_widget",
@@ -52,9 +54,7 @@ STUDY_TABLE = Path(__file__).resolve().parents[1] / "data" / "agent07" / "study_
 INITIAL_TEMPERATURE = 50.0  # K for each independent velocity draw
 RANDOM_SEED = 42
 BATCH_MULTIPLIER = 26  # trajectories per complex (the notebook's value): 3,874 trajectories
-# The capacity (the notebook's values): a batch size at which the course GPU (L40S) is close to
-# fully busy, about 90 % of its top throughput; above it a step takes longer almost in proportion
-# to the atoms.
+# The capacity (the notebook's values), chosen for the course GPU (L40S).
 MAX_BATCH_SIZE = 1308  # trajectories in the active batch
 MAX_ATOMS = 20000  # atoms in the active batch
 # Complexes below this size are left out of the study: for 4 to 7 atoms the temperature of one
@@ -86,6 +86,11 @@ LINES = {
     "note_simulation_id": (
         "note for your agent: each trajectory carries its simulation_id; results are matched to "
         "trajectories by it, so keep it through every batch"
+    ),
+    "capacity": "capacity: max_batch_size {max_batch_size} trajectories, max_atoms {max_atoms} atoms in the active batch",
+    "stage_settings": (
+        "stage_settings: temperature {temperature} K, tolerance {tolerance} K, window {window} steps, "
+        "nvt_steps {nvt_steps}, nve_steps {nve_steps}, dt {dt} fs, friction {friction} 1/fs"
     ),
     "lesson": (
         "notebook    {notebook}\n"
@@ -125,6 +130,30 @@ def show_session() -> None:
     else:
         print(text)  # a script or the step check: the guide as plain text
     print(LINES["lesson"].format(notebook=NOTEBOOK))
+
+
+def load_capacity() -> tuple[int, int]:
+    """Return ``(max_batch_size, max_atoms)``, the capacity of the active batch: (1308, 20000).
+
+    Prints one line: "capacity: max_batch_size 1308 trajectories, max_atoms 20000 atoms in the
+    active batch".
+    """
+
+    print(LINES["capacity"].format(max_batch_size=MAX_BATCH_SIZE, max_atoms=MAX_ATOMS))
+    return MAX_BATCH_SIZE, MAX_ATOMS
+
+
+def load_stage_settings() -> dict:
+    """Return the settings of the two stages, a dict: temperature, tolerance, window, nvt_steps,
+    nve_steps, dt, friction.
+
+    Prints one line: "stage_settings: temperature 300.0 K, tolerance 60.0 K, window 100 steps,
+    nvt_steps 600, nve_steps 200, dt 1.0 fs, friction 0.01 1/fs".
+    """
+
+    settings = dict(STAGE_SETTINGS)
+    print(LINES["stage_settings"].format(**settings))
+    return settings
 
 
 def stage_settings() -> dict:

@@ -38,10 +38,9 @@ relaxed_batch = relax(relaxed_batch)
 torch.cuda.synchronize()
 batch_seconds = time.perf_counter() - t0
 
-# Same relaxation, one crystal at a time, for the two crystals whose atom counts are closest to the
-# batch mean, so they stand for the batch. Projection to all crystals: mean * n_crystals.
-sizes = crystal_batch.num_nodes_per_graph.double()
-picks = (sizes - sizes.mean()).abs().argsort()[:2].tolist()
+# Same relaxation, one crystal at a time, for every tenth crystal of the batch (0, 10, 20, ..., 190),
+# so they stand for the batch. Projection to all crystals: mean * n_crystals.
+picks = list(range(0, crystal_batch.num_graphs, 10))
 single_times = []
 for i in picks:
     one = crystal_batch.clone().index_select(torch.tensor([i], device=device))

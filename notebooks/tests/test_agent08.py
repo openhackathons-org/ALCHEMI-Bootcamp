@@ -84,40 +84,46 @@ def test_load_cells_follow_the_step_order():
     ]
 
 
+RESULTS_CALLS = {  # pre-filled in the lesson (educator, 29 Nov 03:26): the results cell of each step and its call
+    "a08-09": "helpers.visualize_paths(paths, reaction_names)",
+    "a08-15": "helpers.visualize_neb_log(neb_log, reaction_names)\n"
+    "helpers.visualize_energy_profiles(relaxed_paths, path_energy, reaction_names, barriers, converged)",
+    "a08-22": "helpers.visualize_saddle_table(saddle_table)",
+    "a08-30": "helpers.visualize_vacancy_hop(hop_path, hop_barrier)",
+}
+ASK = "🔍 Ask your agent to analyze the results."
+ANALYSIS = "*Your agent writes its analysis here. Without MCP, paste it from the chat.*"
+
+
 def test_one_results_cell_per_step_and_no_show_row_or_done_when():
     """SPEC-V2: a results cell replaces the show cells; the show row and every Done when line go."""
 
     texts = [_text(c) for c in _cells()]
     cells = _cells()
-    results = [c for k, c in enumerate(cells) if k and cells[k - 1]["id"].endswith("-ask")]
-    # SPEC-V2 section 11: the results cell holds one comment line
-    line = ["# Analyze results - placeholder for agentic output"]
-    assert [(c["id"], c["cell_type"], c["source"]) for c in results] == [
-        ("a08-09", "code", line), ("a08-15", "code", line), ("a08-22", "code", line), ("a08-30", "code", line),
+    results = [c for k, c in enumerate(cells) if k + 1 < len(cells) and cells[k + 1]["id"].endswith("-ask")]
+    # the results cell holds the helper call(s) of its step, pre-filled, without outputs in the learner notebook
+    assert [(c["id"], c["cell_type"], _text(c), c["outputs"]) for c in results] == [
+        (cid, "code", call, []) for cid, call in RESULTS_CALLS.items()
     ]
-    assert not any(t.startswith("# ask your agent") for t in texts)
+    assert not any("placeholder for agentic output" in t or t.startswith("# ask your agent") for t in texts)
     assert not any("| show |" in t or "Done when" in t for t in texts)
-    assert not any("helpers.visualize_" in t or "helpers.show_paths" in t for t in texts)
+    shown = [t for t in texts if "helpers.visualize_" in t]
+    assert shown == list(RESULTS_CALLS.values())
 
 
-def test_every_step_has_a_reading_line_and_an_analysis_cell():
-    """Results cell, the baseline reading line, then the analysis cell; no analysis-task paragraph."""
+def test_every_step_has_a_request_a_results_cell_and_an_analysis_cell():
+    """Results cell, request, then the analysis cell; the lesson writes no reading line (educator, 29 Nov 03:22:
+    "only agent do explanations"; 03:26: results cells pre-filled, the request after them)."""
 
     texts = [_text(c) for c in _cells()]
     cells = [i for i, t in enumerate(texts) if t.startswith("*Your agent writes its analysis here.")]
     assert len(cells) == 4
-    hop = cells.pop()  # section 4 has no reading line: request, results cell, analysis cell
-    assert texts[hop - 1] == "# Analyze results - placeholder for agentic output"
-    assert texts[hop - 2] == "🔍 Ask your agent to analyze the results."
-    for i in cells:
-        assert texts[i] == "*Your agent writes its analysis here. Without MCP, paste it from the chat.*"
-        assert texts[i - 2] == "# Analyze results - placeholder for agentic output" and texts[i - 3] == "🔍 Ask your agent to analyze the results."
-    assert [" ".join(texts[i - 1].split()) for i in cells] == [
-        "Each row is one path. Every image of every path sits in the same `Batch`.",
-        "Each path stopped at its own step, and the call ended with the slowest one. Each curve runs from reactant "
-        "to product. Its highest point is the barrier.",
-        "Read one path from end to end: its two ends, the images on the slope, the top.",
-    ]
+    for i, call in zip(cells, RESULTS_CALLS.values()):
+        assert texts[i] == ANALYSIS
+        assert texts[i - 1] == ASK
+        assert texts[i - 2] == call
+    for removed in ("Each row is one path.", "Each path stopped at its own step", "Read one path from end to end"):
+        assert not any(removed in t for t in texts)
     ask = "🔍 Ask your agent to analyze the results."
     assert [t for t in texts if "Ask your agent" in t][:3] == [ask] * 3
     assert texts.count(ask) == 4
@@ -125,16 +131,17 @@ def test_every_step_has_a_reading_line_and_an_analysis_cell():
 
 
 def test_an_analysis_request_follows_every_solution_cell():
-    """SPEC-V2 section 7: solution cell, the request line (id <solution id>-ask), then the results cell."""
+    """Order of every step (educator, 29 Nov 03:26): solution cell, results cell with the helper call, the request
+    (id <solution id>-ask), the analysis cell."""
 
     cells = _cells()
-    ask = "🔍 Ask your agent to analyze the results."
-    for k, cell in enumerate(cells):
-        if _text(cell).startswith("# your agent writes this step here"):
-            after = cells[k + 1]
-            assert after["cell_type"] == "markdown" and after["id"] == cell["id"] + "-ask" and _text(after) == ask
-            assert cells[k + 2]["cell_type"] == "code"
-            assert _text(cells[k + 2]) == "# Analyze results - placeholder for agentic output"
+    solutions = [k for k, cell in enumerate(cells) if _text(cell).startswith("# your agent writes this step here")]
+    assert len(solutions) == 4
+    for k, call in zip(solutions, RESULTS_CALLS.values()):
+        results, request, analysis = cells[k + 1], cells[k + 2], cells[k + 3]
+        assert results["cell_type"] == "code" and _text(results) == call
+        assert request["cell_type"] == "markdown" and request["id"] == cells[k]["id"] + "-ask" and _text(request) == ASK
+        assert analysis["cell_type"] == "markdown" and _text(analysis) == ANALYSIS
 
 
 def test_setup_cell_is_what_the_check_runs():
@@ -148,8 +155,9 @@ def test_every_helper_call_in_the_notebook_exists():
         if cell["cell_type"] == "code":
             calls |= set(re.findall(r"helpers\.(\w+)\(", _text(cell)))
     assert calls == {
-        "configure_tutorial", "make_work_dir", "load_model", "load_reactions",
-        "show_reactions",
+        "configure_tutorial", "make_work_dir", "load_model", "load_reactions", "load_neb_settings",
+        "show_reactions", "visualize_paths", "visualize_neb_log", "visualize_energy_profiles",
+        "visualize_saddle_table", "visualize_vacancy_hop",
     }
     for name in calls:
         assert callable(getattr(agent08, name)), name
@@ -186,17 +194,17 @@ def test_cells_have_ids_and_no_saved_outputs():
     cells = _cells()
     ids = [c["id"] for c in cells]
     # numbered cells; the top graphic carries an id of its own
-    assert all(re.fullmatch(r"a08-(\d\d|\d\d-ask|top|strip|new-\d)", i) for i in ids)
+    assert all(re.fullmatch(r"a08-(\d\d|\d\d-ask|top|strip|new-\d|settings)", i) for i in ids)
     # the order of the plan of 28 Nov: the Fine control cell a08-16 follows the analysis of its step
     assert len(set(ids)) == len(ids)
     assert ids == [
-        "a08-02", "a08-top", "a08-03", "a08-04", "a08-05", "a08-06",
-        "a08-07", "a08-08", "a08-08-ask", "a08-09", "a08-new-1", "a08-new-2", "a08-10",
-        "a08-11", "a08-12", "a08-13", "a08-14", "a08-14-ask", "a08-15", "a08-new-3", "a08-new-4", "a08-16", "a08-18",
-        "a08-19", "a08-20", "a08-21", "a08-21-ask", "a08-22", "a08-new-5", "a08-new-6", "a08-23",
-        "a08-26", "a08-27", "a08-28", "a08-29", "a08-29-ask", "a08-30", "a08-31", "a08-24", "a08-25",
+        "a08-02", "a08-top", "a08-03", "a08-04", "a08-settings", "a08-06",
+        "a08-07", "a08-08", "a08-09", "a08-08-ask", "a08-new-2", "a08-10",
+        "a08-11", "a08-12", "a08-13", "a08-14", "a08-15", "a08-14-ask", "a08-new-4", "a08-16", "a08-18",
+        "a08-19", "a08-20", "a08-21", "a08-22", "a08-21-ask", "a08-new-6", "a08-23",
+        "a08-26", "a08-27", "a08-28", "a08-29", "a08-30", "a08-29-ask", "a08-31", "a08-25", "a08-24",
     ]
-    assert ids[:5] == ["a08-02", "a08-top", "a08-03", "a08-04", "a08-05"]
+    assert ids[:5] == ["a08-02", "a08-top", "a08-03", "a08-04", "a08-settings"]
     for cell in cells:
         if cell["cell_type"] == "code":
             assert cell["outputs"] == [] and cell["execution_count"] is None
@@ -210,10 +218,25 @@ def test_step_tables_have_the_common_form():
     assert rows == ["`reactants`; `products`", "`paths`", "`relaxed_paths`"]
 
 
-def test_the_check_runs_the_settings_the_notebook_shows():
+def test_the_settings_table_gives_every_key_with_its_value():
+    """The cell after the setup cell lists neb_settings as a table the learner passes to the agent."""
+
+    text = next(_text(c) for c in _cells() if c["id"] == "a08-settings")
+    assert text.startswith("> 💡 **Hint**\n>\n> Settings to pass to your agent:")  # a Hint box (educator, 29 Nov)
+    rows = re.findall(r"^> \| `(\w+)` \| ([^|]+) \|", text, flags=re.M)
+    assert [key for key, _ in rows][1:] == list(agent08.NEB_SETTINGS)
+    values = {key: value.strip().split()[0] for key, value in rows[1:]}
+    assert {key: float(v) for key, v in values.items()} == {k: float(v) for k, v in agent08.NEB_SETTINGS.items()}
+
+
+def test_the_check_runs_the_settings_the_notebook_shows(capsys):
     assert agent08_check.NEB_SETTINGS_LINE in agent08_check.SETUP_CELL
-    ns: dict = {}
+    ns: dict = {"helpers": agent08}
     exec(agent08_check.NEB_SETTINGS_LINE, ns)
+    assert capsys.readouterr().out == (
+        "neb_settings: num_images 8 (both ends included), fmax 0.003 eV/Å, regular_fmax 0.03 eV/Å, n_steps 600\n"
+    )
+    assert agent08.load_neb_settings() is not agent08.load_neb_settings()  # a new dict at every call
     assert ns["neb_settings"] == {"num_images": 8, "fmax": 0.003, "regular_fmax": 0.03, "n_steps": 600}
     assert ns["neb_settings"]["num_images"] % 2 == 0  # no image starts on the saddle of a symmetric path
     # the chain that keeps the saddle test from being circular: ends < NEB stop < saddle tolerance
@@ -426,7 +449,7 @@ def test_the_setup_model_is_one_group_and_prints_no_aimnet2_warning():
     assert "Converting a tensor with requires_grad=True to a scalar" not in done.stderr
 
 
-def test_load_model_puts_the_root_logger_level_back():
+def test_load_model_puts_the_root_logger_level_back(capsys):
     """Loading AIMNet2 sets the root logger to INFO; load_model restores the level and keeps the handlers."""
 
     import logging
@@ -437,7 +460,9 @@ def test_load_model_puts_the_root_logger_level_back():
     level, handlers = root.level, list(root.handlers)
     try:
         root.setLevel(logging.WARNING)
+        capsys.readouterr()
         agent08.load_model("cpu")
+        assert capsys.readouterr().out == "model: AIMNet2 with its Coulomb term\n"
         assert root.level == logging.WARNING
         assert all(h in root.handlers for h in handlers)
     finally:
@@ -642,7 +667,7 @@ def test_figures_use_the_course_font_and_size(neb_log):
     with agent08_views._course_style():  # the family is resolved when the figure is drawn
         assert axis.xaxis.label.get_fontname() == "Open Sans"
         assert axis.yaxis.label.get_fontname() == "Open Sans"
-    assert axis.xaxis.label.get_fontsize() == pytest.approx(9.36)
+    assert axis.xaxis.label.get_fontsize() == pytest.approx(12.24)  # 17 px
 
 
 def test_plots_show_one_picture_with_alt_text_and_the_table(neb_log, shown):
@@ -1553,6 +1578,29 @@ def test_vacancy_hop_view_draws_the_profile_plays_the_cell_and_prints_one_line(s
     assert len(shown) == 2
 
 
+def test_vacancy_hop_view_marks_the_hopping_atom_and_the_empty_site():
+    """The views show every atom in the cell box: the atoms around the hop full size, the hopping atom green,
+    the empty site moving the other way."""
+
+    reactant, product = agent08.load_copper_vacancy_hop()
+    step = product.positions - reactant.positions
+    images = np.concatenate([reactant.positions + step * k / 7 for k in range(8)])
+    batch = FakeBatch([8], [len(reactant)], images, cell=np.repeat(reactant.cell.array[None], 8, 0), pbc=np.ones((8, 3), bool))
+    data = agent08_views.hop_view_data(batch)
+    frames, hop = data["frames"], data["hop"]
+    assert len(data["symbols"]) == data["atom_count"] == len(reactant)
+    assert data["scale"][hop] == 1.0 and 8 < int(np.sum(data["scale"] == 1.0)) < 30 and data["scale"].min() >= 0.2
+    edges = data["box"]  # the twelve cell edges, centred on the hop, each as long as a cell vector
+    assert edges.shape == (12, 2, 3) and np.allclose(edges.mean(axis=(0, 1)), 0.0)
+    assert np.allclose(sorted(np.linalg.norm(edges[:, 1] - edges[:, 0], axis=1)), sorted(np.repeat(np.linalg.norm(reactant.cell.array, axis=1), 4)))
+    assert np.allclose(data["vacancy"][0], frames[-1, hop]) and np.allclose(data["vacancy"][-1], frames[0, hop])
+    assert frames[-1, hop, 0] - frames[0, hop, 0] > 2.4  # the hop runs across the screen
+    markup = agent08_views.vacancy_hop_player_markup(batch)
+    assert markup.count("<iframe") == 1 and markup.count("AlchemiViewer.mountStructure(") == 2
+    assert agent08_views.HOP_GREEN in markup and "initial" in markup and "final" in markup
+    assert markup.count("&quot;atom_scale&quot;") == 3 and not re.search(r"cell_edges&quot;:\s?\[\]", markup)
+
+
 class _HopModel:
     """Energies by image: a hump of 0.5 eV in the middle of the path."""
 
@@ -1618,7 +1666,7 @@ def test_explore_more_has_four_boxes_with_their_links():
         "A better first path", "Other optimizers and force rules", "Hessians without the matrix", "Reaction paths guide",
     ]
     assert links[0][0] == "https://nvidia.github.io/nvalchemi-toolkit/userguide/dynamics_mep.html#building-the-initial-path"
-    assert links[1][0] == "https://github.com/NVIDIA/nvalchemi-toolkit/blob/v0.3.0/examples/advanced/_dneb_method.py"
+    assert links[1][0] == "https://nvidia.github.io/nvalchemi-toolkit/examples/advanced/11_batched_neb.html"
     assert links[3][0] == "https://nvidia.github.io/nvalchemi-toolkit/userguide/dynamics_mep.html"
     assert "Initial paths, NEB methods, NEB by hand with hooks, and periodic paths." in text
     assert text.count('<div style="flex: 1 1 190px;') == 4 and text.count("explore-workflows-light.svg") == 4

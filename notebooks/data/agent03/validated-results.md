@@ -20,12 +20,12 @@ Default data: the 200 crystals of `crystal_batch`
 | crystals at or below `force_threshold` | 200 of 200 | | the line under `helpers.visualize_relaxed_forces` |
 | `force_threshold` | 0.05 | eV/Å | `force_threshold` |
 | largest `relaxed_max_force` | 0.0499 | eV/Å | the line under `helpers.visualize_relaxed_forces` |
-| `batch_seconds` | 0.75 to 0.77 | s | the line under `helpers.visualize_batch_speedup` |
-| `single_seconds` (two crystals of 48 atoms; the batch averages 43.6) | 0.317 to 0.347, 0.060 to 0.068 | s | `single_seconds` |
-| projected one-by-one time | 37.7 to 41.6 | s | the line under `helpers.visualize_batch_speedup` |
-| speed-up of the batch | 50 to 54 | | same |
+| `batch_seconds` | 0.75 to 1.3 | s | the line under `helpers.visualize_batch_speedup` |
+| `single_seconds` (20 crystals, every tenth of the batch, 8 to 128 atoms; the batch averages 43.6) | 0.078 to 0.898 (mean 0.337) | s | `single_seconds` |
+| projected one-by-one time | 67.5 | s | the line under `helpers.visualize_batch_speedup` |
+| speed-up of the batch | 52.5 | | same |
 A correct run shows: every crystal ends at or below the threshold, and the batched run is far faster than the projected one-by-one time.
-Expect differences: times vary with the GPU and the agent's settings, and the projected one-by-one time depends on which two crystals are timed: crystals of the same size can need very different numbers of steps (in the two runs, two 48-atom crystals took 0.317 to 0.347 s and 0.060 to 0.068 s). The batch stays faster by a wide margin, and all crystals end below the threshold.
+Expect differences: times vary with the GPU and the agent's settings, and the projected one-by-one time depends on which crystals are timed: crystals of the same size can need very different numbers of steps (in one run the 20 timings ranged from 0.078 to 0.898 s). The batch stays faster by a wide margin, and all crystals end below the threshold.
 
 ## 🧪 Try it: prepare the MD run
 Default data: the 200 relaxed crystals of `relaxed_batch`

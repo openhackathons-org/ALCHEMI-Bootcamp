@@ -99,6 +99,8 @@ LABELS = {
         "against the minimum-image path length in Å. The highest image is marked.",
         "name": "copper vacancy hop",
         "player_title": "The images of the copper vacancy hop",
+        "initial": "initial",
+        "final": "final",
     },
     # One plain line under each view with the quantities its analysis task asks for, so that an agent
     # that does not run cells reads them from the cell's output.
@@ -243,13 +245,21 @@ def _show(figure, alt: str) -> None:
     )
 
 
-def _panels(count: int, height: float = 2.9):
-    """One row of ``count`` panels across the 920 px figure."""
+def _panels(count: int, height: float = 2.9, max_columns: int = 3):
+    """``count`` panels across the 920 px figure, at most ``max_columns`` per row; ``height`` is per row.
+
+    At 17 px a wrapped reaction name needs about a third of the width, a barrier line about half.
+    """
 
     import matplotlib.pyplot as plt
 
-    figure, axes = plt.subplots(1, count, figsize=(9.2, height), squeeze=False)
-    return figure, list(axes[0])
+    columns = min(count, max_columns)
+    rows = -(-count // columns)
+    figure, axes = plt.subplots(rows, columns, figsize=(9.2, height * rows), squeeze=False)
+    axes = list(axes.flat)
+    for spare in axes[count:]:
+        spare.remove()  # one axes per panel
+    return figure, axes[:count]
 
 
 def _title(name: str, extra: str = "") -> str:
@@ -591,7 +601,7 @@ def build_energy_profiles_figure(relaxed_paths, path_energy, reaction_names, bar
 
     data = profile_data(relaxed_paths, path_energy, reaction_names, barriers, converged)
     words = LABELS["profiles"]
-    figure, axes = _panels(len(data), height=3.2)
+    figure, axes = _panels(len(data), height=3.2, max_columns=2)
     for axis, d in zip(axes, data):
         images = np.arange(len(d["energy"]))
         axis.plot(images, d["energy"], "-o", color=GREY, linewidth=1.4, markersize=4)
@@ -960,28 +970,132 @@ def build_vacancy_hop_figure(hop_path, hop_barrier):
     return figure
 
 
-def vacancy_hop_player_markup(hop_path) -> str:
-    """The iframe that plays through the images of the hop inside its cell (periodic, lab frame)."""
+HOP_GREEN = "#76B900"  # the hopping atom: the kit's colour for the thing that changes
+HOP_GHOST = "#FFFFFF"  # the vacant site: a see-through white sphere
+HOP_GHOST_OPACITY = 0.55
+HOP_LATTICE_SCALE = 0.35  # atoms away from the hop: drawn at this fraction of their size
+HOP_FRONT_SCALE = 0.2  # atoms in front of the plane of the hop
+HOP_LEAN = 24.0  # degrees: the plane of the hop leans back to face the camera, which looks about 23° down
 
-    from .viewers import _json_for_script
+
+def _minimum_image(vectors: np.ndarray, cell: np.ndarray, pbc: np.ndarray) -> np.ndarray:
+    """Vectors (..., 3) taken to their nearest periodic copy along the periodic directions."""
+
+    fractional = np.asarray(vectors, dtype=float) @ np.linalg.inv(cell)
+    fractional[..., pbc] -= np.round(fractional[..., pbc])
+    return fractional @ cell
+
+
+def hop_view_data(hop_path) -> dict[str, Any]:
+    """The part of the crystal around the hop, turned to face the camera, for the 3D views.
+
+    The hopping atom is the one that moves farthest between the first and the last image (minimum image).
+    Every atom is kept. ``scale`` is 1 for the atoms within one lattice constant of either site, in the lattice
+    plane that holds both sites and the plane behind it, and ``HOP_LATTICE_SCALE`` for the rest, which are
+    drawn small so they read as lattice points and do not hide the hop. ``box`` is the cell, centred on the hop.
+    The turn puts the hop across the screen and that plane facing the camera. ``vacancy`` is the empty site in every image: the end site of the hop
+    at the start, the start site at the end, mirrored through the middle of the hop on the way.
+    """
 
     images = path_images(hop_path)[0]
     cell, pbc = _first_cell(hop_path)
-    edges = []
-    for axis in range(3):
-        other = [k for k in range(3) if k != axis]
-        for first in (0, 1):
-            for second in (0, 1):
-                start = first * cell[other[0]] + second * cell[other[1]]
-                edges.append({"start": np.round(start, 4).tolist(), "end": np.round(start + cell[axis], 4).tolist()})
-    item = {
-        "name": LABELS["hop"]["name"],
-        "atom_count": len(images[0]),
+    frames = np.asarray([a.positions for a in images], dtype=float)
+    travel = np.linalg.norm(_minimum_image(frames[-1] - frames[0], cell, pbc), axis=1)
+    hop = int(np.argmax(travel))
+    start = frames[0, hop]
+    middle = start + _minimum_image(frames[-1, hop] - start, cell, pbc) / 2
+    rel = _minimum_image(frames - middle, cell, pbc)  # every atom of every image, near the middle of the hop
+    track = rel[:, hop]
+    across = track[-1] - track[0]
+    length = float(np.linalg.norm(across))
+    across = across / length if length > 0 else np.array([1.0, 0.0, 0.0])
+    # facing the camera: the cell axis most nearly square to the hop (a cube axis for a <110> hop in fcc)
+    axes = cell / np.linalg.norm(cell, axis=1, keepdims=True)
+    normal = axes[int(np.argmin(np.abs(axes @ across)))]
+    normal = normal - (normal @ across) * across
+    normal = normal / np.linalg.norm(normal)
+    up = np.cross(across, normal)  # (across, normal, up) is right-handed; -normal points at the camera
+    c, s = np.cos(np.radians(HOP_LEAN)), np.sin(np.radians(HOP_LEAN))
+    turn = np.array([[1.0, 0.0, 0.0], [0.0, c, s], [0.0, -s, c]]) @ np.vstack([across, normal, up])
+    plane = rel @ np.vstack([across, normal, up]).T  # depth along the plane normal, before the lean
+    turned = rel @ turn.T
+    lattice = length * np.sqrt(2.0) if length > 0 else 1.0  # fcc: a nearest-neighbour hop is a / sqrt(2)
+    sites = plane[[0, -1], hop]
+    near = np.min(np.linalg.norm(plane[0][:, None, :] - sites[None], axis=2), axis=1) <= 1.02 * lattice
+    depth = plane[0][:, 1]
+    behind = (depth >= -0.25 * lattice) & (depth <= 0.75 * lattice)  # the plane of the hop and the one behind it
+    focus = (near & behind) | (np.arange(len(travel)) == hop)
+    front = depth < -0.25 * lattice  # between the hop and the camera: smaller still, so the hop shows through
+    scale = np.where(focus, 1.0, np.where(front, HOP_FRONT_SCALE, HOP_LATTICE_SCALE))
+    vacancy = turned[0, hop] + turned[-1, hop] - turned[:, hop]
+    # the periodic cell as a box centred on the middle of the hop, where the minimum image puts every atom,
+    # in the same turned frame: its twelve edges as (start, end) pairs
+    corners = (np.array([[i, j, k] for i in (0, 1) for j in (0, 1) for k in (0, 1)], dtype=float) - 0.5) @ cell @ turn.T
+    box = [(corners[a], corners[b]) for a in range(8) for b in range(a + 1, 8) if bin(a ^ b).count("1") == 1]
+    return {
         "symbols": images[0].get_chemical_symbols(),
-        "cell": np.round(cell, 4).tolist(),
-        "cell_edges": edges if pbc.any() else [],
-        "periodic": bool(pbc.any()),
-        "frames": [np.round(a.positions, 4).tolist() for a in images],
+        "frames": turned,
+        "hop": hop,
+        "vacancy": vacancy,
+        "atom_count": len(images[0]),
+        "scale": scale,
+        "box": np.asarray(box),
+    }
+
+
+# Colours the hopping atom and draws the vacant site in a course viewer view, after the view is built. It
+# reads the view's own fields (base colours, sizes, parts, setFrameAt), so it follows the turn and the play.
+_HOP_JS = """
+function a08Hop(getView, hop, ghost, green, ghostColor, opacity) {
+  var T = window.THREE;
+  (function wait() {
+    var v = getView();
+    if (!v) { requestAnimationFrame(wait); return; }
+    v.base[hop] = new T.Color(green);
+    var mesh = new T.InstancedMesh(new T.SphereGeometry(1, 32, 20),
+      new T.MeshPhongMaterial({ color: ghostColor, transparent: true, opacity: opacity, depthWrite: false }), 1);
+    mesh.frustumCulled = false; mesh.position.copy(v.pivotC); mesh.quaternion.copy(v.q);
+    v.scene.add(mesh); v.parts.push(mesh);
+    var G = ghost.map(function (p) { return [p[0], p[2], -p[1]]; });  // the viewer's lab frame
+    var r = 0.9 * v.size[hop], M = new T.Matrix4(), c = v.pivotC, own = v.setFrameAt;
+    v.setFrameAt = function (u) {
+      own.call(v, u);
+      var last = G.length - 1; u = Math.max(0, Math.min(u, last));
+      var f = Math.floor(u), t = u - f, a = G[f], b = G[Math.min(f + 1, last)];
+      M.makeScale(r, r, r).setPosition(a[0] + (b[0] - a[0]) * t - c.x, a[1] + (b[1] - a[1]) * t - c.y, a[2] + (b[2] - a[2]) * t - c.z);
+      mesh.setMatrixAt(0, M); mesh.instanceMatrix.needsUpdate = true; v.dirty = true;
+    };
+    v.setColorMode(v.colorMode);  // redraws the current frame: new colour, the site placed
+  })();
+}
+"""
+
+
+def vacancy_hop_player_markup(hop_path) -> str:
+    """The iframe with the two ends of the hop and a player through its images (lab frame).
+
+    All atoms are drawn inside the copper cell box (``hop_view_data``): those around the hop at full size,
+    the rest small; the hopping atom is green and the vacant site is a see-through white sphere.
+    """
+
+    from .viewers import _json_for_script
+
+    data = hop_view_data(hop_path)
+    words = LABELS["hop"]
+    shift = _LAB_BOX / 2  # the player takes the lab frame from a cell: the atoms sit in the middle of this box
+    frames = np.round(data["frames"] + shift, 4)
+    vacancy = np.round(data["vacancy"] + shift, 4)
+    edges = [{"start": np.round(a + shift, 4).tolist(), "end": np.round(b + shift, 4).tolist()} for a, b in data["box"]]
+    scale = data["scale"].tolist()
+    item = {
+        "name": words["name"],
+        "atom_count": data["atom_count"],
+        "symbols": data["symbols"],
+        "cell": (np.eye(3) * _LAB_BOX).tolist(),
+        "cell_edges": edges,  # the copper cell, centred on the hop
+        "atom_scale": scale,
+        "periodic": True,
+        "frames": frames.tolist(),
     }
     options = {
         "height": 260,
@@ -990,8 +1104,35 @@ def vacancy_hop_player_markup(hop_path) -> str:
         "fit_all_frames": True,
         "theme": "light",
     }
-    mount = (
-        "AlchemiViewer.mountPlayer(document.getElementById('root'),"
+    hop, look = _json_for_script(data["hop"]), f"'{HOP_GREEN}','{HOP_GHOST}',{HOP_GHOST_OPACITY}"
+    mounts = []
+    for slot, k, word in (("hop-start", 0, words["initial"]), ("hop-end", -1, words["final"])):
+        structure = {
+            "name": f"{words['name']}, {word}",
+            "formula": "",
+            "atom_count": len(data["symbols"]),
+            "symbols": data["symbols"],
+            "positions": frames[k].tolist(),
+            "periodic": True,  # lab frame: the view keeps this turn
+            "cell": None,
+            "cell_edges": edges,  # the copper cell, centred on the hop
+            "atom_scale": scale,
+        }
+        mounts.append(
+            f"(function(){{var s=AlchemiViewer.mountStructure(document.getElementById('{slot}'),"
+            f"{_json_for_script(structure)},{_json_for_script({'height': 150, 'theme': 'light'})});"
+            f"a08Hop(function(){{return s.view;}},{hop},{_json_for_script([vacancy[k].tolist()])},{look});}})();"
+        )
+    mounts.append(
+        "(function(){var p=AlchemiViewer.mountPlayer(document.getElementById('hop-player'),"
         f"{_json_for_script([item])},{_json_for_script(options)});"
+        f"a08Hop(function(){{return p.cards[0].view;}},{hop},{_json_for_script(vacancy.tolist())},{look});}})();"
     )
-    return _iframe("", mount, title=LABELS["hop"]["player_title"], height=390)
+    body = (
+        f"<div class='av-structure av-light'><div class='av-card a08-card'><div class='av-head'><strong>"
+        f"{escape(words['name'])}</strong></div><div class='a08-pair'>"
+        f"<div class='a08-end'><div id='hop-start'></div><span class='av-muted'>{escape(words['initial'])}</span></div>"
+        f"<div class='a08-end'><div id='hop-end'></div><span class='av-muted'>{escape(words['final'])}</span></div>"
+        "</div></div></div><div id='hop-player' style='margin-top:10px'></div>"
+    )
+    return _iframe(body, _HOP_JS + "".join(mounts), title=words["player_title"], height=640)

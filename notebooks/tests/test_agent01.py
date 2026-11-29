@@ -40,10 +40,13 @@ def _code_cells() -> list[str]:
 
 
 CELL_IDS = [
-    "a01-03", "a01-05", "a01-new-1", "a01-loop", "a01-06", "a01-07", "a01-08", "a01-09",
-    "a01-new-2", "a01-10", "a01-12", "a01-14", "a01-11", "a01-new-6", "a01-15",
-    "a01-12-ask", "a01-13", "a01-new-5", "a01-16", "a01-17", "a01-18",
+    "a01-03", "a01-05", "a01-new-1", "a01-loop", "a01-06", "a01-07", "a01-08", "a01-08-agent",
+    "a01-09", "a01-new-2", "a01-10", "a01-12", "a01-14", "a01-11", "a01-new-6", "a01-15",
+    "a01-13", "a01-12-ask", "a01-new-5", "a01-16", "a01-18", "a01-17",
 ]  # the educator's polished copy, second pass of 28 Nov 2026
+
+
+RESULTS_CALL = "helpers.visualize_molecule(my_molecule)"
 
 
 def test_cell_ids_and_no_saved_outputs():
@@ -81,12 +84,12 @@ def test_setup_cell_has_the_three_planned_lines():
 
 def test_every_helper_call_in_the_notebook_exists():
     calls = set(re.findall(r"helpers\.(\w+)\(", "\n".join(_code_cells())))
-    assert calls == {"configure_tutorial", "make_work_dir"}
+    assert calls == {"configure_tutorial", "make_work_dir", "visualize_molecule"}
     assert all(callable(getattr(agent01, name)) for name in calls)
 
 
 def test_code_cells_start_with_a_comment_or_load():
-    assert all(c.startswith(("# ", "%load ")) for c in _code_cells())
+    assert all(c.startswith(("# ", "%load ")) for c in _code_cells() if c != RESULTS_CALL)  # the results cell ships the call
 
 
 def test_solution_load_and_analysis_cells_hold_the_spec_wording():
@@ -94,7 +97,7 @@ def test_solution_load_and_analysis_cells_hold_the_spec_wording():
     assert by_id["a01-12"] == "# your agent writes this step here\n# without MCP: %load agent01_work/first_prompt.py"
     assert by_id["a01-new-6"] == "%load agent01_work/first_prompt.py"
     assert by_id["a01-new-5"] == "*Your agent writes its analysis here. Without MCP, paste it from the chat.*"
-    assert by_id["a01-13"] == "# Analyze results - placeholder for agentic output"  # the results cell
+    assert by_id["a01-13"] == RESULTS_CALL  # the results cell ships the helper call
 
 
 def test_section_5_is_the_heading_then_the_one_line_request():
@@ -108,7 +111,7 @@ def test_section_5_is_the_heading_then_the_one_line_request():
     assert "".join(ask["source"]) == (
         "🔍 Ask your agent to analyze the results."
     )
-    assert ids[ids.index("a01-15") + 1 : ids.index("a01-15") + 3] == ["a01-12-ask", "a01-13"]
+    assert ids[ids.index("a01-15") + 1 : ids.index("a01-15") + 4] == ["a01-13", "a01-12-ask", "a01-new-5"]
 
 
 # ---------------------------------------------------------------------------

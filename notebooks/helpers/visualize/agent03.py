@@ -38,8 +38,6 @@ DISPLAY_PX = 920
 
 # Colours of the course figure style: green main result, grey baseline, ink reference.
 GREEN, GREY, LIGHT_GREY, INK = "#76B900", "#6F6F6F", "#B8B8B8", "#1A1A1A"
-# The force colours of the crystal grid, from small to large forces: neutral grey to red.
-GRID_COLORS = ("#E4E4E4", "#F0B49C", "#D1352B")
 # The energy-drift axis spans at least this much on each side of zero, in meV per atom, and grows
 # when a crystal drifts further, so that numerical noise does not fill the plot.
 DRIFT_AXIS_FLOOR_MEV = 1.0
@@ -120,54 +118,56 @@ def _seconds_text(value: float) -> str:
 
 
 # ---------------------------------------------------------------------------
-# The crystal grid: visualize_crystal_forces
+# The largest force at the start: visualize_crystal_forces
 # ---------------------------------------------------------------------------
+
+# Both force histograms share one log grid of this many bins per decade, anchored at whole decades,
+# so the start histogram looks the same in both steps. The edge at 10**-1.3 = 0.0501 eV/Å sits at
+# the usual threshold of 0.05 eV/Å.
+FORCE_BINS_PER_DECADE = 10
+
+
+def _force_edges(*arrays) -> np.ndarray:
+    """Edges of the shared log grid that cover every finite positive value of the arrays, eV/Å."""
+
+    values = np.concatenate([np.asarray(a, dtype=float).reshape(-1) for a in arrays])
+    values = values[np.isfinite(values) & (values > 0)]
+    if values.size == 0:
+        values = np.array([1.0])
+    k0 = int(np.floor(np.log10(values.min()) * FORCE_BINS_PER_DECADE))
+    k1 = int(np.ceil(np.log10(values.max()) * FORCE_BINS_PER_DECADE))
+    if k1 <= k0:
+        k1 = k0 + 1
+    return 10.0 ** (np.arange(k0, k1 + 1) / FORCE_BINS_PER_DECADE)
 
 
 @_in_course_style
-def _build_crystal_grid_figure(crystal_batch, start_max_force):
-    """One box per crystal, coloured by its largest force on an atom; red = far from the minimum."""
-
-    from matplotlib.colors import LinearSegmentedColormap, LogNorm
+def _build_start_forces_figure(crystal_batch, start_max_force):
+    """One grey histogram of the largest force of each crystal, on a log axis."""
 
     force = _array(start_max_force).reshape(-1)
-    n = force.size
-    if hasattr(crystal_batch, "num_graphs") and int(crystal_batch.num_graphs) != n:
-        raise ValueError(_say("grid_mismatch", n=n, m=int(crystal_batch.num_graphs)))
-    finite = force[np.isfinite(force) & (force > 0)]
-    vmin = float(finite.min()) if finite.size else 1.0
-    vmax = float(finite.max()) if finite.size else 10.0
-    if vmax <= vmin:
-        vmax = vmin * 10.0
-    cmap = LinearSegmentedColormap.from_list("force", GRID_COLORS).with_extremes(bad="#FFFFFF")
-    cols = min(n, 25)
-    rows = -(-n // cols)
-    values = np.full(rows * cols, np.nan)
-    values[:n] = force
-    values = np.ma.masked_invalid(values.reshape(rows, cols))
-    figure, axis = _new_figure(figsize=(9.2, max(1.8, 0.34 * rows + 1.0)))
-    mesh = axis.pcolormesh(
-        values, cmap=cmap, norm=LogNorm(vmin=vmin, vmax=vmax), edgecolors="white", linewidth=2.0
-    )
-    axis.set_xlim(0, cols)
-    axis.set_ylim(rows, 0)
-    axis.set_aspect("equal")
-    axis.axis("off")
-    colorbar = figure.colorbar(mesh, ax=axis, orientation="horizontal", shrink=0.5, aspect=40, pad=0.04)
-    colorbar.set_label(LABELS["grid"]["colorbar"])
-    colorbar.outline.set_visible(False)
+    if hasattr(crystal_batch, "num_graphs") and int(crystal_batch.num_graphs) != force.size:
+        raise ValueError(_say("grid_mismatch", n=force.size, m=int(crystal_batch.num_graphs)))
+    edges = _force_edges(force)
+    labels = LABELS["histograms"]
+    figure, axis = _new_figure(figsize=(9.2, 4.0))
+    axis.stairs(np.histogram(force, bins=edges)[0], edges, fill=True, color=GREY, alpha=0.9, linewidth=0)
+    axis.set_xscale("log")
+    axis.set_xlim(edges[0], edges[-1])
+    axis.set_xlabel(labels["xlabel_start"])
+    axis.set_ylabel(labels["ylabel"])
     return figure
 
 
 def visualize_crystal_forces(crystal_batch, start_max_force) -> None:
-    """Show one box per crystal, coloured by its largest force on an atom.
+    """Show a histogram of the largest force on an atom of each crystal.
 
     Takes: crystal_batch (Batch, n_structures graphs); start_max_force (n_structures,) eV/Å, the
     largest force on any atom of each crystal.
     Prints: the smallest, median and largest start_max_force, eV/Å.
     """
 
-    _show(_build_crystal_grid_figure(crystal_batch, start_max_force), LABELS["grid"]["alt"])
+    _show(_build_start_forces_figure(crystal_batch, start_max_force), LABELS["grid"]["alt"])
     force = _array(start_max_force).reshape(-1)
     print(_say("grid_line", n=force.size, lo=float(np.min(force)), med=float(np.median(force)), hi=float(np.max(force))))
 
@@ -177,60 +177,36 @@ def visualize_crystal_forces(crystal_batch, start_max_force) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _log_edges(low: float, threshold: float, high: float, total: int = 30) -> np.ndarray:
-    """Log-spaced bin edges with the threshold as one edge, so no bin straddles it."""
-
-    below = np.log10(threshold / low)
-    above = np.log10(high / threshold)
-    n_below = max(3, round(total * below / (below + above)))
-    n_above = max(3, total - n_below)
-    return np.unique(
-        np.concatenate(
-            [np.geomspace(low, threshold, n_below + 1), np.geomspace(threshold, high, n_above + 1)]
-        )
-    )
-
-
 def _histogram_data(start_max_force, relaxed_max_force, force_threshold) -> dict[str, Any]:
-    """Bin edges and counts of both histograms, and how many relaxed crystals sit above the threshold."""
+    """Bin edges and counts of both histograms on the shared log grid, and how many relaxed crystals
+    sit above the threshold."""
 
     start = _array(start_max_force).reshape(-1)
     relaxed = _array(relaxed_max_force).reshape(-1)
     threshold = float(_array(force_threshold).reshape(-1)[0])
-    floor = 1e-6
-    start = np.clip(start[np.isfinite(start)], floor, None)
-    relaxed = np.clip(relaxed[np.isfinite(relaxed)], floor, None)
-    both = np.concatenate([start, relaxed])
-    low = min(float(both.min()) * 0.8, threshold * 0.5)
-    high = max(float(both.max()) * 1.25, threshold * 2.0)
-    edges = _log_edges(low, threshold, high)
+    edges = _force_edges(start, relaxed, [threshold])
     return {
         "edges": edges,
         "start": np.histogram(start, bins=edges)[0],
         "relaxed": np.histogram(relaxed, bins=edges)[0],
         "threshold": threshold,
-        "relaxed_above": int((relaxed > threshold).sum()),
+        "relaxed_above": int((relaxed[np.isfinite(relaxed)] > threshold).sum()),
     }
 
 
 @_in_course_style
 def _build_force_histograms_figure(start_max_force, relaxed_max_force, force_threshold):
-    """Two histograms on one log axis: after the relaxation on the left, at the start on the right."""
+    """One log axis: grey bars at the start, green bars after the relaxation, the threshold dashed;
+    the legend sits outside the plot area."""
 
     data = _histogram_data(start_max_force, relaxed_max_force, force_threshold)
     edges = data["edges"]
     labels = LABELS["histograms"]
-    figure, (left, right) = _new_figure(1, 2, figsize=(9.2, 4.0), sharex=True, sharey=True)
-    for axis, key, color, xlabel in (
-        (left, "relaxed", GREEN, labels["xlabel_relaxed"]),
-        (right, "start", GREY, labels["xlabel_start"]),
-    ):
-        axis.stairs(data[key], edges, fill=True, color=color, alpha=0.9, linewidth=0)
-        axis.axvline(data["threshold"], color=INK, linestyle="--", linewidth=1.4, zorder=5)
-        axis.set_xscale("log")
-        axis.set_xlabel(xlabel)
-    left.set_ylabel(labels["ylabel"])
-    left.annotate(
+    figure, axis = _new_figure(figsize=(9.2, 4.0))
+    axis.stairs(data["start"], edges, fill=True, color=GREY, alpha=0.9, linewidth=0, label=labels["legend_start"])
+    axis.stairs(data["relaxed"], edges, fill=True, color=GREEN, alpha=0.9, linewidth=0, label=labels["legend_relaxed"])
+    axis.axvline(data["threshold"], color=INK, linestyle="--", linewidth=1.4, zorder=5)
+    axis.annotate(
         labels["threshold"],
         xy=(data["threshold"], 1.0),
         xycoords=("data", "axes fraction"),
@@ -240,12 +216,16 @@ def _build_force_histograms_figure(start_max_force, relaxed_max_force, force_thr
         ha="left",
         color=INK,
     )
-    left.set_xlim(edges[0], edges[-1])
+    axis.set_xscale("log")
+    axis.set_xlim(edges[0], edges[-1])
+    axis.set_xlabel(labels["xlabel"])
+    axis.set_ylabel(labels["ylabel"])
+    axis.legend(loc="upper left", bbox_to_anchor=(1.01, 1.0), frameon=False)
     return figure
 
 
 def visualize_relaxed_forces(start_max_force, relaxed_max_force, force_threshold) -> None:
-    """Show the largest force of each crystal after the relaxation (left) and at the start (right).
+    """Show histograms of the largest force of each crystal at the start and after the relaxation, on one axis.
 
     Takes: start_max_force, relaxed_max_force: (n_structures,) eV/Å, the largest force on any atom
     of each crystal (the length of the force vector); force_threshold: one number, eV/Å.
@@ -317,8 +297,8 @@ def visualize_batch_speedup(batch_seconds, single_seconds, n_structures) -> None
 
     Takes:
     batch_seconds: one number, s, the time to relax the whole batch in one run.
-    single_seconds: (2,) s, the time to relax two crystals one at a time, each of about the
-    average atom count of the batch; the helper projects their mean to n_structures crystals.
+    single_seconds: (20,) s, the time to relax 20 crystals one at a time, every tenth of the batch;
+    the helper projects their mean to n_structures crystals.
     n_structures: the number of crystals in the batch.
     Prints: the batched time, the projected one-by-one time and their ratio.
     """
@@ -649,7 +629,8 @@ def _build_temperature_ladder_figure(ladder_time_fs, replica_temperature, replic
         ends.append((labels["temperature"].format(t=temps[c]), time[last], energy[last, c], colour))
         if blown[c] < energy.shape[0]:
             axis.scatter([time[last]], [energy[last, c]], marker="x", color=colour, zorder=5)
-    axis.set(xlabel=labels["xlabel"], ylabel=labels["ylabel"])
+    # the y label on two lines after "above the", so the larger course font does not cut it
+    axis.set(xlabel=labels["xlabel"], ylabel=labels["ylabel"].replace("above the ", "above the\n", 1))
     if time.size > 1:
         axis.set_xlim(float(time[0]), float(time[-1]) + 0.08 * float(time[-1] - time[0]))
     axis.ticklabel_format(axis="y", style="plain", useOffset=False)

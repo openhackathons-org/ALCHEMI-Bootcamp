@@ -88,16 +88,19 @@ _GPU_LABELS = {
     "NVIDIA B200": "B200",
 }
 
-# The course is light only. Course figure standard: 920 x 400 px at 100 px per inch,
-# saved at 2x without a tight crop; text 15 px (titles), 13 px (labels, values, legend),
-# 11 px (ticks, chips, footnote); pt = px x 0.72.
+# The course is light only. Course figure standard: 920 px wide at 100 px per inch,
+# saved at 2x without a tight crop; text 19 px (titles), 17 px (labels, values, legend),
+# 14 px (chips, footnote); pt = px x 0.72.
 _STYLE = PROJECT_ROOT / "shared" / "alchemi-figure.mplstyle"
-_FIGSIZE = (9.2, 4.0)
-# Axes boxes in px of the 920 x 400 figure: x0, y0 from the bottom, width, height.
-_LEFT_BOX = (142, 112, 240, 252)
-_RIGHT_BOX = (488, 112, 300, 252)
-BODY_PT = 13 * 0.72
-SMALL_PT = 11 * 0.72
+_FIGSIZE = (9.2, 5.0)
+_FIG_PX = (920, 500)
+# Axes boxes in px of the 920 x 500 figure: x0, y0 from the bottom, width, height. The space
+# under the right pane holds its legend, so no learner's dot can land on it.
+_LEFT_BOX = (160, 175, 250, 285)
+_RIGHT_BOX = (528, 175, 265, 285)
+_LEGEND_TOP_PX = 104  # top of the legend under the right pane, below its x label
+BODY_PT = 17 * 0.72
+SMALL_PT = 14 * 0.72
 _PALETTE = {
     "nv": "#76B900",
     "deep": "#4B7A00",
@@ -311,20 +314,28 @@ def _draw_left(
     for index, (_, seconds, kind) in enumerate(bars):
         y = len(bars) - 1 - index
         axis.barh(y, seconds, color=colors[kind], height=0.55)
-        text = _time_text(seconds)
-        if kind == "you" and len(bars) > 1 and bars[1][2] == "gpu":
-            text += "   " + SPEEDUP.format(factor=_factor_text(bars[1][1] / seconds))
         axis.text(
             seconds + longest * 0.015,
             y,
-            text,
+            _time_text(seconds),
             va="center",
             ha="left",
             fontweight="bold" if kind == "you" else "normal",
             color=pal["deep"] if kind == "you" else pal["ink"],
         )
+        if kind == "you" and len(bars) > 1 and bars[1][2] == "gpu":
+            # its own line in the gap under the batch bar, so its width never depends on the bar
+            axis.text(
+                longest * 0.015,
+                y - 0.5,
+                SPEEDUP.format(factor=_factor_text(bars[1][1] / seconds)),
+                va="center",
+                ha="left",
+                fontweight="bold",
+                color=pal["deep"],
+            )
     axis.set_yticks(range(len(bars)), [label for label, *_ in bars][::-1])
-    axis.tick_params(axis="y", labelsize=BODY_PT)  # category names are labels: 13 px
+    axis.tick_params(axis="y", labelsize=BODY_PT)  # category names are labels: 17 px
     axis.set_xlabel(LEFT_XLABEL.format(structures=len(labels) * copies, steps=STEPS))
     axis.set_xlim(0, longest * 1.18)
     axis.set_ylim(-0.6, len(bars) - 0.4)
@@ -382,23 +393,25 @@ def _draw_right(axis: Any, you: dict[str, Any] | None, pal: dict[str, str]) -> N
         )
     axis.set_xscale("log", base=2)
     axis.set_yscale("log")
-    axis.set_xticks([t for t in (1, 8, 32, 128, 512, 2048, 8192) if t <= right_edge])
+    axis.set_xticks([t for t in (1, 8, 64, 512, 4096) if t <= right_edge])  # 17 px numbers stay apart
     axis.xaxis.set_major_formatter(ticker.FuncFormatter(lambda v, _: f"{v:g}"))
     axis.set_xlabel(G2_XLABEL)
     axis.set_ylabel(G2_YLABEL)
     axis.set_xlim(0.75, right_edge)
-    axis.set_ylim(20, top)
+    axis.set_ylim(min(20.0, you["rate"] / 1.6) if you is not None else 20.0, top)  # a slow run's dot stays inside
     axis.set_yticks([30, 100, 300, 1000, 3000])
     axis.yaxis.set_major_formatter(ticker.FuncFormatter(lambda v, _: f"{v:,.0f}"))
     axis.yaxis.set_minor_formatter(ticker.NullFormatter())
     axis.set_title(RIGHT_TITLE, loc="left")
-    # Legend in the empty lower right, highest line first; then chips, the atom note and the
-    # dot's label, each placed clear of the ones before.
+    # Legend under the pane, below its x label, highest line first; then chips, the atom note and
+    # the dot's label, each placed clear of the ones before.
     handles, names = axis.get_legend_handles_labels()
     order = sorted(range(len(handles)), key=lambda i: -max(handles[i].get_ydata()))
     axis.legend(
-        [handles[i] for i in order], [names[i] for i in order], loc="lower right",
-        frameon=False, fontsize=BODY_PT, handlelength=1.8, borderaxespad=0.3,
+        [handles[i] for i in order], [names[i] for i in order], loc="upper left",
+        bbox_to_anchor=(_RIGHT_BOX[0] / _FIG_PX[0], _LEGEND_TOP_PX / _FIG_PX[1]),
+        bbox_transform=axis.figure.transFigure, frameon=False, fontsize=BODY_PT,
+        handlelength=1.8, borderaxespad=0.0, borderpad=0.0, labelspacing=0.3,
     )
     # The largest batch on the figure: an arrow with its total atom count, placed before the
     # chips so that they keep clear of its words and its arrow.
@@ -435,6 +448,9 @@ _CHIP_SPOTS = (
     ((10, 24), "left", "bottom"),
     ((-10, -24), "right", "top"),
     ((-10, 24), "right", "bottom"),
+    ((0, -44), "center", "top"),
+    ((-14, -40), "right", "top"),
+    ((14, -40), "left", "top"),
 )
 # Offsets (points) and alignments to try for the atom-count note, best first.
 _ARROW_SPOTS = (
@@ -489,6 +505,7 @@ def _place_text(
     figure.canvas.draw()
     renderer = figure.canvas.get_renderer()
     others = [_extent(t, renderer) for t in axis.texts]
+    others += [t.get_window_extent(renderer) for t in axis.get_xticklabels() + axis.get_yticklabels() if t.get_text()]
     arrows = []  # points along each existing annotation arrow, in pixels
     for t in axis.texts:
         if getattr(t, "arrow_patch", None) is not None:
@@ -521,6 +538,9 @@ def _place_text(
         inside = axis.get_window_extent(renderer)
         if box.y0 < inside.y0 or box.y1 > inside.y1 or box.x0 < inside.x0:
             score += 50
+        page = figure.bbox
+        if box.x0 < page.x0 or box.x1 > page.x1 or box.y0 < page.y0 or box.y1 > page.y1:
+            score += 1000  # cut at the figure edge
         if len(segments):
             score += int(
                 (
@@ -574,7 +594,7 @@ def build_batching_figure(relaxation: Any, *, singles: dict[str, float] | None =
         figure, (left, right) = plt.subplots(1, 2, figsize=_FIGSIZE)
         figure.set_layout_engine("none")  # fixed axes boxes keep every figure the same size
         for axis, (x0, y0, w, h) in ((left, _LEFT_BOX), (right, _RIGHT_BOX)):
-            axis.set_position([x0 / 920, y0 / 400, w / 920, h / 400])
+            axis.set_position([x0 / _FIG_PX[0], y0 / _FIG_PX[1], w / _FIG_PX[0], h / _FIG_PX[1]])
         _draw_left(left, you, singles, labels, copies, pal)
         _draw_right(right, you, pal)
         # The run line sits under the left pane, left-aligned with its axis, below the x label.
@@ -596,7 +616,7 @@ def build_batching_figure(relaxation: Any, *, singles: dict[str, float] | None =
 
 
 def batching_figure_png(relaxation: Any, *, singles: dict[str, float] | None = None) -> bytes:
-    """Return the figure as a 2x PNG (1840 x 800 px), drawn and saved in the course style."""
+    """Return the figure as a 2x PNG (1840 x 1000 px), drawn and saved in the course style."""
 
     common.register_course_fonts()  # before the style names the course font
     with plt.style.context(str(_STYLE)):  # fonts resolve at save time

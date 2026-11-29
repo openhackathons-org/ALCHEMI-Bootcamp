@@ -43,15 +43,26 @@ def _code() -> str:
 def test_notebook_cells_have_ids_and_no_outputs():
     cells = _cells()
     ids = [c["id"] for c in cells]
-    assert [i for i in ids if not i.startswith("a07-new-") and not i.endswith("-ask")] == [
-        "a07-03", "a07-02"] + [f"a07-{n:02d}" for n in range(5, 28)]  # no banner (01) or roadmap (04)
+    assert [i for i in ids if i.endswith("-sep")] == ["a07-17-sep", "a07-23-sep"]
+    for sep in ("a07-17-sep", "a07-23-sep"):  # a separator sits directly before its Try it cell
+        assert ids[ids.index(sep) + 1] == sep.removesuffix("-sep")
+    assert ids[ids.index("a07-08") + 1] == "a07-capacity"  # the capacity table follows the setup cell
+    assert [i for i in ids if not i.startswith("a07-new-") and not i.endswith(("-ask", "-sep", "-capacity"))] == [
+        "a07-03", "a07-02"] + [f"a07-{n:02d}" for n in range(5, 26)] + ["a07-27", "a07-26"]  # no banner (01) or roadmap (04); recap before Explore more
     ask = "🔍 Ask your agent to analyze the results."
-    for solution in ("a07-10", "a07-14", "a07-18", "a07-24"):
-        at = ids.index(solution)
-        assert ids[at + 1] == f"{solution}-ask" and "".join(cells[at + 1]["source"]) == ask
-        assert cells[at + 2]["cell_type"] == "code"  # the results cell
-        assert "".join(cells[at + 2]["source"]) == "# Analyze results - placeholder for agentic output"
-    assert [i for i in ids if i.startswith("a07-new-")] == [f"a07-new-{n}" for n in (1, 2, 3, 4, 6, 8, 10)]
+    steps = {  # solution cell: (results cell, its helper call, analysis cell)
+        "a07-10": ("a07-11", "helpers.visualize_stage_changes(stage_trace)", "a07-new-2"),
+        "a07-14": ("a07-15", "helpers.visualize_refill(completed, trajectories)", "a07-new-4"),
+        "a07-18": ("a07-19", "helpers.visualize_staged(staged_batches, trajectories)", "a07-new-6"),
+        "a07-24": ("a07-25", "helpers.visualize_stage_changes(relax_md_trace)", "a07-new-10"),
+    }
+    for solution, (results, call, analysis) in steps.items():
+        at = ids.index(solution)  # order: solution, results, request, analysis
+        assert ids[at : at + 4] == [solution, results, f"{solution}-ask", analysis]
+        assert cells[at + 1]["cell_type"] == "code" and "".join(cells[at + 1]["source"]) == call
+        assert "".join(cells[at + 2]["source"]) == ask
+    assert "placeholder for agentic output" not in _code()
+    assert [i for i in ids if i.startswith("a07-new-")] == [f"a07-new-{n}" for n in (2, 4, 6, 8, 10)]
     assert all(not c["outputs"] and c["execution_count"] is None for c in cells if c["cell_type"] == "code")
 
 
@@ -74,17 +85,26 @@ def test_text_names_every_output_the_check_asks_for():
             assert f"`{name}`" in text, name
 
 
-def test_setup_cell_and_check_agree():
-    """The names the setup cell sets are the ones the check sets, with the same values."""
+def test_setup_cell_and_check_agree(capsys):
+    """The setup cell holds calls only; the check runs with the values the loaders return."""
 
-    setup = next("".join(c["source"]) for c in _cells() if "helpers.prepare_ncia_trajectories" in "".join(c["source"]))
-    check = agent07_check.setup_source("full")
-    for name in ("batch_multiplier", "max_batch_size", "max_atoms"):
-        value = re.search(rf"^{name} = (\S+)", setup, flags=re.M).group(1)
-        assert re.search(rf"^{name} = {re.escape(value)}$", check, flags=re.M), name
-    ns: dict = {}
-    exec(re.search(r"^stage_settings = .*$", setup, flags=re.M).group(0), ns)
-    assert ns["stage_settings"] == agent07.STAGE_SETTINGS == agent07.stage_settings()
+    setup = next("".join(c["source"]) for c in _cells() if c["id"] == "a07-08")
+    assert setup.splitlines() == [
+        "# Load the trajectories of the study, the model and the run settings",
+        "trajectories, composed_model = helpers.prepare_ncia_trajectories(device)",
+        "max_batch_size, max_atoms = helpers.load_capacity()",
+        "stage_settings = helpers.load_stage_settings()",
+        "work_dir = helpers.make_work_dir()       # notebooks/agent07_work",
+    ]
+    full = agent07_check.SETUP_VALUES["full"]
+    assert (full["max_batch_size"], full["max_atoms"]) == agent07.load_capacity() == (1308, 20000)
+    assert full["stage_settings"] == agent07.load_stage_settings() == agent07.STAGE_SETTINGS
+    assert full["batch_multiplier"] == agent07.BATCH_MULTIPLIER == 26
+    assert capsys.readouterr().out.splitlines() == [
+        "capacity: max_batch_size 1308 trajectories, max_atoms 20000 atoms in the active batch",
+        "stage_settings: temperature 300.0 K, tolerance 60.0 K, window 100 steps, nvt_steps 600, "
+        "nve_steps 200, dt 1.0 fs, friction 0.01 1/fs",
+    ]
 
 
 def test_setup_source_sizes():
@@ -156,14 +176,19 @@ def test_steps_have_solution_results_and_analysis_cells():
     cells = _cells()
     sources = ["".join(c["source"]) for c in cells]
     assert sum(s.startswith("# your agent writes this step here") for s in sources) == 4
-    results = [c for c in cells if "".join(c["source"]) == "# Analyze results - placeholder for agentic output"]
+    results = [c for c in cells if c["cell_type"] == "code" and "".join(c["source"]).startswith("helpers.visualize_")]
     assert [c["id"] for c in results] == ["a07-11", "a07-15", "a07-19", "a07-25"]
     analysis = [c for c in cells if "".join(c["source"]).startswith("*Your agent writes its analysis here.")]
     assert len(analysis) == 5 and all(c["cell_type"] == "markdown" for c in analysis)
     text = "\n".join(s for c, s in zip(cells, sources) if c["cell_type"] == "markdown")
     assert "about half" not in text and "Done when" not in text and "| show |" not in text
-    first_pass = "\n".join(s for c, s in zip(cells, sources) if c["cell_type"] == "markdown" and not c["id"].endswith("-ask"))
+    first_pass = "\n".join(s for c, s in zip(cells, sources)
+                           if c["cell_type"] == "markdown" and not c["id"].endswith("-ask") and c["id"] != "a07-22")
     assert "Ask your agent" not in first_pass
+    ids = [c["id"] for c in cells]  # the route comparison: given call, request, analysis cell
+    at = ids.index("a07-21")
+    assert ids[at : at + 3] == ["a07-21", "a07-22", "a07-new-8"]
+    assert sources[at + 1] == "🔍 Ask your agent to analyze the results."
 
 
 def test_notebook_does_not_show_the_agent_guide():
@@ -718,4 +743,4 @@ def test_explore_more_has_four_boxes():
     assert re.findall(r'<b><a href="[^"]+">([^<]+)</a></b>', cell) == [
         "Three stages", "Toolkit's own stores", "Your own stopping rule", "Stages in one loop"]
     assert "How <code>FusedStage</code> runs several stages on one batch." in cell
-    assert "docs/userguide/dynamics.md#multi-stage-pipelines-with-fusedstage" in cell
+    assert "https://nvidia.github.io/nvalchemi-toolkit/userguide/dynamics.html#multi-stage-pipelines-with-fusedstage" in cell

@@ -33,9 +33,9 @@ relax_build:
 relax_run:
 
 > Write agent03_work/relax_run.py: relax every crystal in crystal_batch with
-> mace_model, and time the batched run beside the relaxation of two single
-> crystals of about average size, one at a time. The one-by-one time is the
-> mean of the two timings times the number of crystals. Give me
+> mace_model, and time the batched run beside the relaxation of 20 single
+> crystals, every tenth of the batch, one at a time. The one-by-one time is
+> the mean of the 20 timings times the number of crystals. Give me
 > relaxed_batch, relaxed_max_force, force_threshold, batch_seconds and
 > single_seconds.
 

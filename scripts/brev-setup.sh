@@ -103,11 +103,26 @@ validation_finished_epoch="$(date +%s)"
 uv_bin="${ALCHEMI_UV_BIN:-${bootstrap_root}/bin/uv}"
 if [[ ! -x "${uv_bin}" ]]; then
     echo "Installing uv ${uv_version} for the Brev runtime."
-    python3 -m venv "${bootstrap_root}"
+    if ! python3 -m venv "${bootstrap_root}"; then
+        # Some Brev images (LaunchPad) ship Python without venv.
+        echo "Installing python3-venv for the uv bootstrap."
+        rm -rf "${bootstrap_root}"
+        sudo -n apt-get install -y -q python3-venv \
+            || { sudo -n apt-get update -q && sudo -n apt-get install -y -q python3-venv; }
+        python3 -m venv "${bootstrap_root}"
+    fi
     "${bootstrap_root}/bin/python" -m pip install \
         --disable-pip-version-check \
         "uv==${uv_version}"
     uv_bin="${bootstrap_root}/bin/uv"
+fi
+
+# torch.compile (Triton) needs a C compiler; some Brev images (GCP) ship without one.
+if ! command -v cc >/dev/null 2>&1 && ! command -v gcc >/dev/null 2>&1; then
+    echo "Installing gcc for torch.compile."
+    sudo -n apt-get install -y -q gcc \
+        || { sudo -n apt-get update -q && sudo -n apt-get install -y -q gcc; } \
+        || echo "Could not install gcc; torch.compile will fail on this instance." >&2
 fi
 
 actual_uv_version="$("${uv_bin}" --version | awk '{print $2}')"

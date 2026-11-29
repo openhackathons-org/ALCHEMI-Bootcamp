@@ -25,6 +25,7 @@ from .common import configure_tutorial as _configure_tutorial
 
 __all__ = [
     "configure_tutorial",
+    "load_run_settings",
     "make_work_dir",
     "prepare_complexes",
     "show_session",
@@ -52,6 +53,8 @@ DEFAULT_COMPLEX_FILES = (
 
 # Names of the three complexes, in the order of ``complexes``; filled by prepare_complexes().
 COMPLEX_NAMES: list[str] = []
+# Fragment A size of each complex, in the order of ``complexes``; filled by prepare_complexes().
+FRAGMENT_A_SIZES: list[int] = []
 # Interaction energy of each default complex at its starting structure with the composed
 # model, in eV, as recorded in the data files; the views read the learner's unit from it.
 START_INTERACTION_EV: list[float] = []
@@ -288,6 +291,7 @@ def prepare_complexes():
     _copy_saved_frames_on_cpu()
     structures, names, fragment_a_sizes = load_default_complexes()
     COMPLEX_NAMES[:] = names
+    FRAGMENT_A_SIZES[:] = fragment_a_sizes
     complexes = []
     for structure in structures:
         data = AtomicData.from_atoms(structure, device=device)
@@ -301,6 +305,22 @@ def prepare_complexes():
     for note in AGENT_NOTES:
         print(f"note for your agent: {note}")
     return complexes, model, fragment_a_sizes
+
+
+def load_run_settings() -> dict:
+    """Return ``run_settings``, the settings of every MD run in this notebook.
+
+    A dict: ``temperature`` 1000.0 (K), ``dt`` 1.0 (fs), ``friction`` 0.01
+    (1/fs), ``n_steps`` 1000 (MD steps) and ``seed`` 0 (the random seed of the
+    thermostat). Prints the same facts in one line.
+    """
+
+    settings = dict(temperature=1000.0, dt=1.0, friction=0.01, n_steps=1000, seed=0)
+    print(
+        f"run_settings: temperature {settings['temperature']} K, dt {settings['dt']} fs, "
+        f"friction {settings['friction']} 1/fs, n_steps {settings['n_steps']} MD steps, seed {settings['seed']}"
+    )
+    return settings
 
 
 if __name__ == "__main__":

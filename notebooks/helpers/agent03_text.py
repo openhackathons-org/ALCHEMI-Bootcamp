@@ -325,14 +325,17 @@ def _say(key: str, **values) -> str:
 LABELS = {
     "grid": {
         "colorbar": "Largest force [eV/Å]",
-        "alt": "One box for each crystal, coloured by the largest force on any of its atoms, from grey for small forces to red for large ones.",
+        "alt": "Histogram of the largest force on an atom in each crystal at the start.",
     },
     "histograms": {
         "xlabel_relaxed": "Largest force after relaxation [eV/Å]",
         "xlabel_start": "Largest force at the start [eV/Å]",
+        "xlabel": "Largest force [eV/Å]",
+        "legend_start": "at the start",
+        "legend_relaxed": "after relaxation",
         "ylabel": "Number of crystals",
         "threshold": "threshold",
-        "alt": "Two histograms of the largest force on an atom in each crystal: after the relaxation on the left, at the start on the right. A dashed line marks the force threshold.",
+        "alt": "Histograms of the largest force on an atom in each crystal on one axis: at the start in grey, after the relaxation in green. A dashed line marks the force threshold.",
     },
     "speedup": {
         "ylabel": "Time [s]",

@@ -37,7 +37,7 @@ CURVES_LABELS = {
     "ylabel": "E(AB) - E(A) - E(B) [kcal/mol]",
     "xlabel": "Separation [relative to equilibrium]",
     "line": "{name}   MAE {mae:.2f} kcal/mol",
-    "reference": "reference",
+    "reference": "CCSD(T)/CBS reference",
     "names": {
         "base": "bare MLIP",
         "d3": "bare MLIP with D3",
@@ -114,7 +114,7 @@ ALT_TEXTS = {
 KCAL_PER_EV = 23.0605
 # Panel order of the scans, by ``system_name``.
 PANEL_ORDER = ("ammonia - benzoate", "phenol - N-methylacetamide", "propyne - methyl azide")
-# Line order: the keywords the learner may pass, plus "d3" which the helper computes.
+# Line order: the keywords the learner may pass; "d3" is computed by the helper when it is not passed.
 CURVE_ORDER = ("base", "d3", "no_d3", "wrapped", "composed")
 # Published minima of alanine dipeptide (phi, psi) in degrees, Mironov et al. 2019.
 PUBLISHED_MINIMA = {
@@ -151,14 +151,24 @@ SAVE_DPI = 200
 # one constrained layout gives the interaction curves (55 px); top leaves room for the title.
 _LEFT_PX = 55
 _TOP_PX = 32
+# The interaction curves: panel height without the legend, the height each legend row adds, the space between
+# the panels, and the share of a panel's width a title may take before it breaks at its dash.
+_CURVES_HEIGHT_IN = 4.3
+_CURVES_LEGEND_ROW_IN = 0.34
+_CURVES_WSPACE = 0.08
+_CURVES_W_PAD = 0.08
+_CURVES_TITLE_SHARE = 0.9
 _SQUARE_HEIGHT_IN = 6.4
-_NCIA_BOTTOM_PX = 52  # tick labels and x label
-_MAP_BOTTOM_PX = 76  # tick labels, x label and the source line
+_NCIA_SIDE_IN = 4.4  # the parity plot: a square 440 px figure, shown at its own size
+_NCIA_LEFT_PX = 100  # tick labels and the two-line y label
+_NCIA_RIGHT_PX = 22
+_NCIA_BOTTOM_IN_PX = 72  # tick labels and the x label
+_MAP_BOTTOM_PX = 100  # tick labels, x label and the source line at 17 px
 _MAP_PAD_DEG = 6  # markers on the +-180 edges stay whole
 _MAP_LEFT_SHIFT_PX = 16  # the map's wider tick labels need room for the y label
 _TABLE_ROW_PX = 34
 _RANKING_ROWS = 5
-_RANKING_TITLE_PX = 32  # room for the 15 px bold title above the table
+_RANKING_TITLE_PX = 32  # room for the 19 px bold title above the table
 _RANKING_WIDTHS = (0.14, 0.2, 0.2, 0.46)  # column shares of the width; the energy header is long
 
 
@@ -200,17 +210,18 @@ def figure_png(figure: Any) -> bytes:
 
 
 def _show(build: Callable[[], Any], alt: str) -> None:
-    """Draw the figure and display it as one PNG image, 920 px wide."""
+    """Draw the figure and display it as one PNG image at the figure's own width (920 px for the standard)."""
 
     from IPython.display import HTML, display
 
     figure = build()
+    width_px = round(figure.get_figwidth() * 100)  # 920 px for the standard figures; smaller ones at their own size
     payload = b64encode(figure_png(figure)).decode("ascii")
     plt.close(figure)
     display(
         HTML(
             f'<img src="data:image/png;base64,{payload}" alt="{escape(alt, quote=True)}" '
-            f'style="display:block;box-sizing:border-box;width:100%;max-width:{DISPLAY_PX}px;'
+            f'style="display:block;box-sizing:border-box;width:100%;max-width:{width_px}px;'
             'height:auto;margin:0">'
         )
     )
@@ -281,13 +292,14 @@ def interaction_curves_data(scan_labels: Sequence[Mapping[str, Any]], **energies
     """Return interaction energies (kcal/mol) and MAEs for each line of the curves plot.
 
     ``energies`` are the learner's arrays, shape (90, 1) or (90,) in eV, ordered
-    AB, A, B per scan point. With both ``base`` and ``no_d3`` the line "d3"
-    (bare MLIP with D3) is added: ``base`` plus Toolkit's D3 term.
+    AB, A, B per scan point. ``d3`` is the bare MLIP with D3. When it is not
+    passed and both ``base`` and ``no_d3`` are, the helper adds it: ``base``
+    plus Toolkit's D3 term (``d3_by_helper`` is then True).
     """
 
-    unknown = set(energies) - set(CURVE_ORDER) | ({"d3"} & set(energies))
+    unknown = set(energies) - set(CURVE_ORDER)
     if unknown:
-        raise TypeError(f"unknown energy keywords {sorted(unknown)}; use {[k for k in CURVE_ORDER if k != 'd3']}")
+        raise TypeError(f"unknown energy keywords {sorted(unknown)}; use {list(CURVE_ORDER)}")
     if not energies:
         raise TypeError("pass at least one energy, for example base=base_energy")
     n = len(scan_labels)
@@ -298,7 +310,7 @@ def interaction_curves_data(scan_labels: Sequence[Mapping[str, Any]], **energies
         if ev.size != 3 * n:
             raise ValueError(f"{key}: expected {3 * n} energies (AB, A, B per scan point), got {ev.size}")
         lines[key] = interaction_kcal(ev)
-    if "base" in energies and "no_d3" in energies:
+    if "d3" not in energies and "base" in energies and "no_d3" in energies:
         lines["d3"] = interaction_kcal(_array(energies["base"]).reshape(-1) + d3_scan_energy())
     ordered = {k: lines[k] for k in CURVE_ORDER if k in lines}
     return {
@@ -307,6 +319,7 @@ def interaction_curves_data(scan_labels: Sequence[Mapping[str, Any]], **energies
         "reference": reference,
         "lines": ordered,
         "mae": {k: mae(v, reference) for k, v in ordered.items()},
+        "d3_by_helper": "d3" in lines and "d3" not in energies,
     }
 
 
@@ -328,7 +341,11 @@ def build_interaction_figure(data: Mapping[str, Any]) -> Any:
     styles = _curve_styles(pal)
     pair = np.array(data["pair"])
     panels = [p for p in PANEL_ORDER if p in set(pair)] + sorted(set(pair) - set(PANEL_ORDER))
-    figure, axes = _figure(4.4, ncols=len(panels), sharey=True)
+    entries = len(data["lines"]) + 1  # every model line and the reference points
+    columns = min(entries, 2)  # three of the long MAE entries do not fit across 920 px; two per row do
+    rows = -(-entries // columns)
+    figure, axes = _figure(_CURVES_HEIGHT_IN + _CURVES_LEGEND_ROW_IN * rows, ncols=len(panels), sharey=True)
+    figure.get_layout_engine().set(wspace=_CURVES_WSPACE, w_pad=_CURVES_W_PAD)  # room between the panels
     axes = np.atleast_1d(axes)
     names = CURVES_LABELS["names"]
     for axis, name in zip(axes, panels, strict=True):
@@ -359,11 +376,26 @@ def build_interaction_figure(data: Mapping[str, Any]) -> Any:
         handles,
         labels,
         loc="outside lower center",
-        ncol=3,
-        columnspacing=1.4,
+        ncol=columns,
+        columnspacing=2.4,
         handlelength=2.4,
     )
+    _wrap_wide_titles(figure, axes)
     return figure
+
+
+def _wrap_wide_titles(figure: Any, axes: Sequence[Any]) -> None:
+    """Break a panel title at its dash when it is wider than its panel; the words stay the same."""
+
+    figure.draw_without_rendering()
+    for axis in axes:
+        title = next((t for t in (axis._left_title, axis.title, axis._right_title) if t.get_text()), axis.title)
+        text = title.get_text()
+        if "–" not in text or "\n" in text:
+            continue
+        if title.get_window_extent().width > axis.get_window_extent().width * _CURVES_TITLE_SHARE:
+            head, tail = text.split("–", 1)
+            title.set_text(f"{head}–\n{tail}")
 
 
 def curves_summary(data: Mapping[str, Any]) -> str:
@@ -376,7 +408,8 @@ def curves_summary(data: Mapping[str, Any]) -> str:
         per_pair = ", ".join(
             f"{float(np.abs(line[pair == n] - data['reference'][pair == n]).mean()):.2f}" for n in names
         )
-        template = SUMMARY_LINES["curves_d3"] if key == "d3" else SUMMARY_LINES["curves_value"]
+        by_helper = key == "d3" and data.get("d3_by_helper", True)
+        template = SUMMARY_LINES["curves_d3"] if by_helper else SUMMARY_LINES["curves_value"]
         values.append(template.format(key=key, mae=data["mae"][key], per_pair=per_pair))
     pairs = ", ".join(CURVES_LABELS["panels"].get(n, n) for n in names)
     return SUMMARY_LINES["curves"].format(n=len(data["reference"]), pairs=pairs, values="; ".join(values))
@@ -403,21 +436,38 @@ def ncia_accuracy_data(ncia_energy: Any, reference: Any = None) -> dict[str, Any
 
 @_styled
 def build_ncia_figure(data: Mapping[str, Any]) -> Any:
-    """Draw predicted against reference interaction energy, square axes centred in the canvas."""
+    """Draw predicted against reference interaction energy: a square 440 px figure, equal axes and ticks."""
 
     pal = _PALETTE
-    ref, pred = data["reference"], data["predicted"]
-    figure, axis = _square_figure(_NCIA_BOTTOM_PX)
-    lo, hi = min(ref.min(), pred.min()) - 1, max(ref.max(), pred.max()) + 1
-    axis.plot([lo, hi], [lo, hi], color=pal["ref"], lw=1.0, zorder=1)
-    axis.plot(ref, pred, "o", ms=4, mfc=pal["nv"], mec=pal["ring"], mew=0.4, alpha=0.85, zorder=3)
+    ref, pred = np.asarray(data["reference"], dtype=float), np.asarray(data["predicted"], dtype=float)
+    side_px = _NCIA_SIDE_IN * 100
+    figure, axis = plt.subplots(figsize=(_NCIA_SIDE_IN, _NCIA_SIDE_IN))
+    figure.set_layout_engine("none")  # a fixed box keeps every label inside the canvas
+    box = side_px - _NCIA_LEFT_PX - _NCIA_RIGHT_PX
+    axis.set_position([_NCIA_LEFT_PX / side_px, _NCIA_BOTTOM_IN_PX / side_px, box / side_px, box / side_px])
+    lo, hi = min(ref.min(), pred.min()), max(ref.max(), pred.max())
+    step = 5.0 if (hi - lo) <= 25.0 else 10.0  # at most 5 or 6 ticks
+    lo, hi = 5.0 * np.floor((lo - 0.5) / 5.0), 5.0 * np.ceil((hi + 0.5) / 5.0)  # axis ends on a multiple of 5
+    ticks = np.arange(step * np.ceil(lo / step), hi + 1e-9, step)
+    axis.plot([lo, hi], [lo, hi], color=pal["rule"], lw=0.8, zorder=1)
+    axis.plot(ref, pred, "o", ms=3.4, mfc=pal["nv"], mec=pal["ring"], mew=0.4, alpha=0.9, zorder=3)
     axis.set_xlim(lo, hi)
     axis.set_ylim(lo, hi)
+    axis.set_xticks(ticks)
+    axis.set_yticks(ticks)
     axis.set_aspect("equal")
     axis.set_title(NCIA_LABELS["title"].format(mae=data["mae"]))
     axis.set_xlabel(NCIA_LABELS["xlabel"])
-    axis.set_ylabel(NCIA_LABELS["ylabel"])
+    axis.set_ylabel(_two_lines(NCIA_LABELS["ylabel"]))  # the same words, broken to fit the square
     return figure
+
+
+def _two_lines(label: str) -> str:
+    """Break a label after the word nearest its middle."""
+
+    words = label.split()
+    cut = min(range(1, len(words)), key=lambda k: abs(len(" ".join(words[:k])) - len(" ".join(words[k:]))))
+    return " ".join(words[:cut]) + "\n" + " ".join(words[cut:])
 
 
 _BARE_NCIA_CACHE: dict[str, np.ndarray] = {}
@@ -586,7 +636,7 @@ def _draw_table(axis: Any, header: Sequence[str], rows: Sequence[Sequence[str]],
 
     for k, text in enumerate(header):
         axis.text(x_of(k), 1 - 0.5 / n, text, ha=align[k], va="center", fontweight="bold",
-                  fontsize=plt.rcParams["axes.titlesize"],  # 15 px header size of the style
+                  fontsize=plt.rcParams["axes.titlesize"],  # 19 px header size of the style
                   color=pal["ink"], transform=axis.transAxes)
     axis.plot([0, 1], [1 - 1 / n] * 2, color=pal["ink"], lw=1.2, transform=axis.transAxes)
     for r, row in enumerate(rows, 1):

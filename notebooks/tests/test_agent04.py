@@ -275,7 +275,7 @@ def test_result_helpers_are_visualize_names_reexported():
     for name in visualize.__all__:
         assert name.startswith("visualize_") and name in agent04.__all__
         assert getattr(agent04, name) is getattr(visualize, name)
-        assert "Prints one line" in getattr(visualize, name).__doc__
+        assert "Prints" in getattr(visualize, name).__doc__
     for old in ("plot_interaction_curves", "plot_ncia_accuracy", "show_single_molecule_check", "show_conformers"):
         assert not hasattr(agent04, old)
 
@@ -287,16 +287,77 @@ def test_notebook_has_no_show_row_no_done_when_and_one_results_cell_per_step():
     text = "".join("".join(c["source"]) for c in nb["cells"])
     assert "Done when" not in text and "| show" not in text and "Ask your agent to analyse" not in text
     assert "show_session" not in text and "AGENT-GUIDE" not in text
-    results = [c["id"] for c in nb["cells"]
-               if c["cell_type"] == "code" and "".join(c["source"]) == "# Analyze results - placeholder for agentic output"
-               and not c["outputs"]]
-    assert results == ["l03-8", "l03-11", "l03-20", "l03-25"]
+    assert "placeholder for agentic output" not in text
     ids = [c["id"] for c in nb["cells"]]
+    cells = {c["id"]: c for c in nb["cells"]}
     line = "🔍 Ask your agent to analyze the results."
-    for solution, result in (("l03-7", "l03-8"), ("l03-10", "l03-11"), ("l03-19", "l03-20"), ("l03-24", "l03-25")):
-        ask = ids.index(solution) + 1
-        assert ids[ask] == f"{solution}-ask" and ids[ask + 1] == result
-        assert nb["cells"][ask]["cell_type"] == "markdown" and "".join(nb["cells"][ask]["source"]) == line
+    analysis = "*Your agent writes its analysis here. Without MCP, paste it from the chat.*"
+    steps = (
+        ("l03-7", "l03-8", "l03-new-2", ["helpers.visualize_interaction_curves(scan_labels, base=base_energy)"]),
+        ("l03-d3-code", "l03-d3-results", "l03-d3-analysis", [
+            "helpers.visualize_interaction_curves(scan_labels, base=base_energy, d3=d3_energy)"]),
+        ("l03-10", "l03-11", "l03-new-4", [
+            "helpers.visualize_interaction_curves(scan_labels, base=base_energy, d3=d3_energy, composed=composed_energy)",
+            "helpers.visualize_ncia_accuracy(ncia_energy)"]),
+        ("l03-19", "l03-20", "l03-new-7", [
+            "helpers.visualize_interaction_curves(scan_labels, base=base_energy, d3=d3_energy, composed=composed_energy, no_d3=no_d3_energy)"]),
+        ("l03-24", "l03-25", "l03-new-9", [
+            "helpers.visualize_conformers(conformer_batch, relaxed_conformers, conformer_energy)"]),
+    )
+    for solution, result, answer, calls in steps:
+        k = ids.index(solution)
+        assert ids[k + 1] == result and ids[k + 2] == f"{solution}-ask", ids[k:k + 3]
+        assert cells[result]["cell_type"] == "code" and not cells[result]["outputs"]
+        assert "".join(cells[result]["source"]).splitlines() == calls
+        assert cells[f"{solution}-ask"]["cell_type"] == "markdown" and "".join(cells[f"{solution}-ask"]["source"]) == line
+        # the analysis cell follows the request; only a callout cell may sit between them
+        a = ids.index(answer)
+        assert a > k + 2 and "".join(cells[answer]["source"]) == analysis
+        assert all("".join(cells[x]["source"]).startswith(">") for x in ids[k + 3:a])
+
+
+def test_scan_player_shows_the_three_pairs_at_ten_separations(monkeypatch, capsys):
+    from IPython import display as ipy_display
+
+    from helpers import module02
+    from helpers.visualize import agent04 as visualize
+
+    shown, grouped = [], {}
+    monkeypatch.setattr(ipy_display, "display", lambda obj: shown.append(obj))
+    real = module02.nci_scan_player_data
+    monkeypatch.setattr(module02, "nci_scan_player_data", lambda *a: grouped.setdefault("out", real(*a)))
+    structures, labels = agent04._nci_scans()
+    agent04.visualize_scan_structures(structures, labels)
+    trajectories, sizes, scales = grouped["out"]
+    assert sorted(trajectories) == sorted({l["system_name"] for l in labels})
+    assert all(len(frames) == 10 for frames in trajectories.values()) and len(scales) == 10
+    # drawn by the course three.js viewer: one player, three cards named after the pairs, light theme
+    assert len(shown) == 1 and "<iframe" in shown[0].data
+    document = __import__("html").unescape(shown[0].data)
+    assert "AlchemiViewer.mountPlayer" in document and "3Dmol" not in document
+    assert all(name in document for name in trajectories) and '"theme":"light"' in document
+    # the closest contact of each pair is read out under its card, ten values per pair
+    contacts = __import__("json").loads(document.split("var data=", 1)[1].split(",root=", 1)[0])
+    assert len(contacts) == 3 and all(len(rows) == 10 for rows in contacts)
+    assert all(abs(rows[k][1]) < 1e-9 for rows in contacts for k in [min(range(10), key=lambda i: abs(scales[i] - 1.0))])
+    assert "d_min" in document and "margin:14px 0 4px" in shown[0].data
+    # and the dashed line between the two closest atoms: one atom pair per scan point for every pair
+    assert document.count('"contact_pairs":') == 3
+    assert capsys.readouterr().out == ""
+    assert agent04.visualize_scan_structures is visualize.visualize_scan_structures
+
+
+def test_load_cell_shows_the_scan_player():
+    import json
+
+    nb = json.loads((_NOTEBOOK_DIR / "alchemi-agent-04-made-to-order.ipynb").read_text())
+    cell = next(c for c in nb["cells"] if c["id"] == "l03-new-1")
+    assert "".join(cell["source"]).splitlines() == [
+        "# Load the molecule pairs of this lesson and print what they are",
+        "scan_structures, scan_labels = helpers.load_nci_scans()",
+        "helpers.visualize_scan_structures(scan_structures, scan_labels)",
+    ]
+
 
 def test_every_step_name_is_its_file_name_without_py():
     for name, step in agent04_check.STEPS.items():

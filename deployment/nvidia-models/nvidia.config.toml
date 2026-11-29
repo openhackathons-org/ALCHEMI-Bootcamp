@@ -1,0 +1,12 @@
+# Codex profile for NVIDIA hosted models. The Brev setup copies it to ~/.codex/.
+# Start Codex with `codex --profile nvidia`; the key is read from NVIDIA_API_KEY.
+
+model = "nvidia/nemotron-3.5-super-vl-120b-a12b"
+model_provider = "nvidia"
+web_search = "disabled"   # the endpoint accepts function tools only
+
+[model_providers.nvidia]
+name = "NVIDIA hosted models"
+base_url = "https://integrate.api.nvidia.com/v1"
+env_key = "NVIDIA_API_KEY"
+wire_api = "responses"

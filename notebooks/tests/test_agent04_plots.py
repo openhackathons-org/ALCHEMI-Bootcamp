@@ -95,9 +95,20 @@ def test_curves_d3_line_needs_base_and_no_d3(monkeypatch) -> None:
 def test_curves_reject_bad_input() -> None:
     labels = _scan_labels()
     with pytest.raises(TypeError):
-        ap.interaction_curves_data(labels, d3=np.zeros(18))
-    with pytest.raises(TypeError):
         ap.interaction_curves_data(labels, other=np.zeros(18))
+
+
+def test_curves_take_the_learners_d3_energy(monkeypatch) -> None:
+    """With ``d3=d3_energy`` the helper draws the learner's curve and computes none of its own."""
+
+    labels = _scan_labels()
+    ref = np.array([l["ref_ccsd_t_cbs"] for l in labels])
+    monkeypatch.setattr(ap, "d3_scan_energy", lambda: (_ for _ in ()).throw(AssertionError("computed")))
+    data = ap.interaction_curves_data(labels, base=_energies(ref + 1.0), d3=_energies(ref + 0.5),
+                                      no_d3=_energies(ref))
+    assert list(data["lines"]) == ["base", "d3", "no_d3"] and not data["d3_by_helper"]
+    assert data["mae"]["d3"] == pytest.approx(0.5)
+    assert "added by the helper" not in ap.curves_summary(data)
     with pytest.raises(ValueError):
         ap.interaction_curves_data(labels, base=np.zeros(9))
 
@@ -109,7 +120,12 @@ def test_curves_figure_text_from_constants(monkeypatch) -> None:
     data = ap.interaction_curves_data(labels, base=_energies(ref + 1), no_d3=_energies(ref), composed=_energies(ref))
     figure = ap.build_interaction_figure(data)
     texts = _texts(figure)
-    assert [a.get_title(loc="left") for a in figure.axes] == [ap.CURVES_LABELS["panels"][p] for p in ap.PANEL_ORDER]
+    # a title wider than its panel breaks after its dash; the words stay the same
+    assert [a.get_title(loc="left").replace("–\n", "–") for a in figure.axes] == [
+        ap.CURVES_LABELS["panels"][p] for p in ap.PANEL_ORDER]
+    legend = figure.legends[0]
+    assert legend._ncols == 2  # five long entries wrap onto three rows instead of squeezing into one
+    assert figure.get_figheight() == pytest.approx(ap._CURVES_HEIGHT_IN + 3 * ap._CURVES_LEGEND_ROW_IN)
     assert ap.CURVES_LABELS["ylabel"] in texts and ap.CURVES_LABELS["xlabel"] in texts
     names = ap.CURVES_LABELS["names"]
     for key in ("base", "d3", "no_d3", "composed"):
@@ -127,11 +143,15 @@ def test_ncia_mae_and_title() -> None:
     assert data["mae"] == pytest.approx(2.0 / 3.0)
     figure = ap.build_ncia_figure(data)
     assert figure.axes[0].get_title(loc="left") == ap.NCIA_LABELS["title"].format(mae=2.0 / 3.0)
-    assert set(_texts(figure)) == {
+    assert {t.replace("\n", " ") for t in _texts(figure)} == {  # the y label is broken onto two lines, same words
         ap.NCIA_LABELS["title"].format(mae=2.0 / 3.0),
         ap.NCIA_LABELS["xlabel"],
         ap.NCIA_LABELS["ylabel"],
     }
+    axis = figure.axes[0]
+    assert figure.get_figwidth() == pytest.approx(4.4) and figure.get_figheight() == pytest.approx(4.4)
+    assert list(axis.get_xticks()) == list(axis.get_yticks()) and axis.get_xlim() == axis.get_ylim()
+    assert int.from_bytes(ap.figure_png(figure)[16:20], "big") == 880  # 4.4 in at 200 dpi
     with pytest.raises(ValueError):
         ap.ncia_accuracy_data(energy, np.zeros(4))
 
@@ -196,7 +216,7 @@ def test_plotter_shows_exactly_one_image(monkeypatch) -> None:
     visualize.visualize_ncia_accuracy(_energies(reference))
     assert len(shown) == 1
     html = shown[0].data
-    assert html.count("<img") == 1 and "max-width:920px" in html
+    assert html.count("<img") == 1 and "max-width:440px" in html  # the parity plot is shown at its own size
 
 
 def test_wrapped_line_legend_from_constants() -> None:
@@ -214,10 +234,10 @@ def test_figures_follow_the_standard_and_leave_global_style_alone() -> None:
     figure = ap.build_ncia_figure({"reference": np.array([0.0, 1.0]), "predicted": np.array([0.0, 1.0]), "mae": 0.0})
     assert (list(plt.rcParams["figure.figsize"]), plt.rcParams["font.size"], plt.rcParams["savefig.bbox"]) == before
     axis = figure.axes[0]
-    assert figure.get_figwidth() == pytest.approx(9.2)
-    assert axis.title.get_fontsize() == pytest.approx(10.8)  # 15 px
+    assert figure.get_figwidth() == pytest.approx(4.4)
+    assert axis.title.get_fontsize() == pytest.approx(13.68)  # 19 px
     assert axis.title.get_fontweight() == "bold"
-    assert axis.xaxis.label.get_fontsize() == pytest.approx(9.36)  # 13 px
+    assert axis.xaxis.label.get_fontsize() == pytest.approx(12.24)  # 17 px
     tick = axis.get_xticklabels()[0]
     assert tick.get_fontsize() == pytest.approx(axis.xaxis.label.get_fontsize())  # ticks as large as the labels
     assert tick.get_color() == axis.xaxis.label.get_color()  # and in the same colour
@@ -231,8 +251,8 @@ def test_table_and_footnote_sizes() -> None:
     }
     texts = ap.build_single_molecule_table(data).axes[0].texts
     sizes = {t.get_text(): t.get_fontsize() for t in texts}
-    assert sizes[ap.ETHANOL_LABELS["header"][0]] == pytest.approx(10.8)
-    assert sizes[ap.ETHANOL_LABELS["rows"]["network"]] == pytest.approx(9.36)
+    assert sizes[ap.ETHANOL_LABELS["header"][0]] == pytest.approx(13.68)
+    assert sizes[ap.ETHANOL_LABELS["rows"]["network"]] == pytest.approx(12.24)
     start, end = _dipeptide_batch(2, 1), _dipeptide_batch(2, 2)
     figure = ap.build_conformers_figure(ap.conformers_data(start, end, torch.zeros(2)))
     footnote = [t for t in figure.axes[0].texts if t.get_text() == ap.CONFORMERS_LABELS["source"]]
@@ -273,12 +293,12 @@ def test_ranking_table_text_from_constants() -> None:
     figure = ap.build_ranking_table({"ranking": ranking})
     axis = figure.axes[0]
     assert axis.get_title(loc="left") == ap.RANKING_LABELS["title"]
-    assert axis.title.get_fontsize() == pytest.approx(10.8)
+    assert axis.title.get_fontsize() == pytest.approx(13.68)
     sizes = {t.get_text(): t.get_fontsize() for t in axis.texts}
     for text in ap.RANKING_LABELS["header"]:
-        assert sizes[text] == pytest.approx(10.8)
+        assert sizes[text] == pytest.approx(13.68)
     assert {"1", "2", "-85", "82", "0", "180", "0.00", "0.30"} <= set(sizes)
-    assert sizes["0.00"] == pytest.approx(9.36)
+    assert sizes["0.00"] == pytest.approx(12.24)
     assert "-0" not in sizes
     assert int.from_bytes(ap.figure_png(figure)[16:20], "big") == 1840
 

@@ -1,18 +1,17 @@
-from nvalchemi.models.dftd3 import DFTD3ModelWrapper
 from nvalchemi.models.pipeline import PipelineGroup, PipelineModelWrapper, PipelineStep
 
-d3_model = DFTD3ModelWrapper(**helpers.d3_settings()).to(device)
 coulomb_model = helpers.DirectCoulombAdapter().to(device)
 
-# AIMNet2 "charges" are written to batch.partial_charges, which the Coulomb term requires.
-# AIMNet2 + Coulomb share one autograd group: forces are -dE/dr of their summed energy,
-# including the way the charges move with the atoms. D3 supplies its own energy and forces.
+# Electrostatics joins AIMNet2 in one autograd group: AIMNet2 "charges" are written to batch.partial_charges,
+# which the Coulomb term requires, and forces are -dE/dr of their summed energy, including the way the
+# charges move with the atoms. The D3 group of d3_model stays as it is: its own energy and forces.
+d3_group = d3_model.groups[-1]
 composed_model = PipelineModelWrapper(groups=[
     PipelineGroup(
         steps=[PipelineStep(aimnet_model, wire={"charges": "partial_charges"}), coulomb_model],
         use_autograd=True,
     ),
-    PipelineGroup(steps=[d3_model]),
+    PipelineGroup(steps=d3_group.steps, use_autograd=d3_group.use_autograd),
 ])
 
 scan_batch = helpers.prepare_model_batch(scan_batch, composed_model)

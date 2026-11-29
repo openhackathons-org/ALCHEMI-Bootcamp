@@ -38,8 +38,9 @@ class _Pipeline:
 
 
 def test_steps_run_in_contract_order():
-    assert check._order("conformers") == ["compose_build", "compose_run", "conformers"]
-    assert check._order("no_d3") == ["compose_build", "compose_run", "no_d3"]
+    assert check._order("conformers") == ["compose_build", "add_d3", "compose_run", "conformers"]
+    assert check._order("no_d3") == ["compose_build", "add_d3", "compose_run", "no_d3"]
+    assert check._order("compose_run") == ["compose_build", "add_d3", "compose_run"]
 
 
 def test_every_step_names_its_file_and_checks():
