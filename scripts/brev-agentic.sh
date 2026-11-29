@@ -160,10 +160,12 @@ mkdir -p "${course_root}/.claude" && ln -sfn ../.agents/skills "${course_root}/.
     && record trust ok || record trust failed
 
 # 7. Check the course JupyterLab on spare ports before it takes Brev's link.
+# Shared editing stays off on Brev: notebooks opened through Brev's link never load with it on.
+# The MCP tools then edit the notebook through the open JupyterLab tab.
 lab_command=(
     "${course_root}/scripts/run" jupyter-lab --no-browser --ServerApp.port_retries=0
     --IdentityProvider.token= --ServerApp.password= --ServerApp.root_dir="${course_root}"
-    --LabApp.custom_css=True
+    --LabApp.custom_css=True --YDocExtension.disable_rtc=True
 )
 set -m  # own process group, so the check server and its children stop together
 JUPYTER_CONFIG_PATH="${course_root}/environment/jupyter" PATH="${bin_dir}:${PATH}" \
