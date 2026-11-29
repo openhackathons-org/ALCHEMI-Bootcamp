@@ -166,7 +166,12 @@ the measured setup time in the event schedule.
 7. Open Jupyter.
 8. Open Module 00 under `ALCHEMI-Bootcamp/notebooks/`.
 9. Confirm the kernel shows `Python 3 (ALCHEMI Core)`.
-10. Delete the instance after the workshop to end compute and storage charges.
+10. For the agentic track, open a terminal in JupyterLab (**File > New >
+    Terminal**) and start an agent: `claude` or `codex` with your own account,
+    or `codex --profile nvidia` with a free NVIDIA API key (see
+    [Run your agent on a free NVIDIA model](../nvidia-models/README.md)).
+11. After Module 00, open Meet your agent under `ALCHEMI-Bootcamp/notebooks/`.
+12. Delete the instance after the workshop to end compute and storage charges.
 
 Attendees need a Brev account and the event credit code. The public repository
 supports anonymous source downloads, and attendees use the repository through
